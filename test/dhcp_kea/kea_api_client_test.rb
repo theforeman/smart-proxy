@@ -92,6 +92,49 @@ class KeaApiClientTest < ::Test::Unit::TestCase
     Proxy::DHCP::Kea::KeaApiClient.new(URL).send_command('version-get')
   end
 
+  def test_no_ca_file_by_default
+    client = Proxy::DHCP::Kea::KeaApiClient.new(URL)
+    assert_nil client.ca_file
+  end
+
+  def test_applies_ca_file
+    client = Proxy::DHCP::Kea::KeaApiClient.new('https://kea.example.com:8000/', ca_file: '/etc/pki/kea-ca.pem')
+
+    http = mock('http')
+    response = Net::HTTPOK.new('1.1', '200', 'OK')
+    response.stubs(:body).returns('[{"result":0,"arguments":{}}]')
+
+    Net::HTTP.expects(:new).with('kea.example.com', 8000).returns(http)
+
+    http.stubs(:use_ssl=)
+    http.stubs(:verify_mode=)
+    http.expects(:ca_file=).with('/etc/pki/kea-ca.pem')
+    http.stubs(:open_timeout=)
+    http.stubs(:read_timeout=)
+    http.stubs(:request).returns(response)
+
+    client.send_command('config-get')
+  end
+
+  def test_does_not_apply_ca_file_when_verify_ssl_disabled
+    client = Proxy::DHCP::Kea::KeaApiClient.new('https://kea.example.com:8000/', verify_ssl: false, ca_file: '/etc/pki/kea-ca.pem')
+
+    http = mock('http')
+    response = Net::HTTPOK.new('1.1', '200', 'OK')
+    response.stubs(:body).returns('[{"result":0,"arguments":{}}]')
+
+    Net::HTTP.expects(:new).with('kea.example.com', 8000).returns(http)
+
+    http.stubs(:use_ssl=)
+    http.stubs(:verify_mode=)
+    http.expects(:ca_file=).never
+    http.stubs(:open_timeout=)
+    http.stubs(:read_timeout=)
+    http.stubs(:request).returns(response)
+
+    client.send_command('config-get')
+  end
+
   def test_subnets_include_shared_networks
     config = {'Dhcp4' => {
       'subnet4' => [{'id' => 1, 'subnet' => '192.168.1.0/24'}],
