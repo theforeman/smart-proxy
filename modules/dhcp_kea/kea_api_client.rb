@@ -24,14 +24,15 @@ module Proxy::DHCP::Kea
     MAX_DB_RETRIES = 2
     DB_RETRY_DELAY = 1
 
-    attr_reader :api_url, :username, :password, :verify_ssl, :timeout
+    attr_reader :api_url, :username, :password, :verify_ssl, :timeout, :ca_file
 
-    def initialize(api_url, username = nil, password = nil, verify_ssl: true, timeout: 5)
+    def initialize(api_url, username = nil, password = nil, verify_ssl: true, timeout: 5, ca_file: nil)
       @api_url = URI.parse(api_url)
       @username = username
       @password = password
       @verify_ssl = verify_ssl
       @timeout = timeout
+      @ca_file = ca_file
     end
 
     def send_command(command, arguments = nil)
@@ -137,6 +138,7 @@ module Proxy::DHCP::Kea
       http = Net::HTTP.new(api_url.host, api_url.port)
       http.use_ssl = (api_url.scheme == 'https')
       http.verify_mode = verify_ssl ? OpenSSL::SSL::VERIFY_PEER : OpenSSL::SSL::VERIFY_NONE
+      http.ca_file = ca_file if verify_ssl && ca_file
       http.open_timeout = timeout
       http.read_timeout = timeout
 
