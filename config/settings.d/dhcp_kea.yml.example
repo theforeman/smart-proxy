@@ -20,6 +20,11 @@
 # Verify the TLS certificate when dhcp_kea_url uses https
 #:dhcp_kea_verify_ssl: true
 
+# Path to a CA certificate (PEM) to trust when verifying the Kea API's TLS
+# certificate, useful when it is signed by a private/internal CA. Only used
+# when dhcp_kea_verify_ssl is true.
+#:dhcp_kea_ssl_ca_file: ~
+
 # Connect and read timeout in seconds for requests to the Kea HTTP API
 #:dhcp_kea_http_timeout: 5
 

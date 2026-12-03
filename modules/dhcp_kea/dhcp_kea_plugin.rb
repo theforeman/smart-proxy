@@ -29,7 +29,8 @@ module Proxy::DHCP::Kea
           settings[:dhcp_kea_username],
           settings[:dhcp_kea_password],
           verify_ssl: settings[:dhcp_kea_verify_ssl],
-          timeout: settings[:dhcp_kea_http_timeout]
+          timeout: settings[:dhcp_kea_http_timeout],
+          ca_file: settings[:dhcp_kea_ssl_ca_file].to_s.empty? ? nil : settings[:dhcp_kea_ssl_ca_file]
         )
       end)
 
