@@ -1,0 +1,18 @@
+# Disposable Kea DHCPv4 service for Smart Proxy integration tests.
+# Do not use this image in production.
+FROM quay.io/centos/centos:stream10
+
+RUN dnf -y install ca-certificates kea kea-hooks postgresql postgresql-server \
+    && dnf clean all \
+    && mkdir -p /run/kea /var/lib/kea /run/postgresql \
+    && chown -R kea:kea /run/kea /var/lib/kea
+
+COPY config/kea-dhcp4.conf /etc/kea/kea-dhcp4.conf
+COPY config/kea-ctrl-agent.conf /etc/kea/kea-ctrl-agent.conf
+COPY scripts/entrypoint.sh /usr/local/bin/kea-test-entrypoint
+
+RUN chmod 0755 /usr/local/bin/kea-test-entrypoint \
+    && chmod 0644 /etc/kea/kea-dhcp4.conf /etc/kea/kea-ctrl-agent.conf
+
+EXPOSE 18123/tcp
+ENTRYPOINT ["/usr/local/bin/kea-test-entrypoint"]
