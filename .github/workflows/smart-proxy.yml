@@ -69,12 +69,36 @@ jobs:
       - name: Run rake test
         run: bundle exec rake test
 
+  kea_smoke_test:
+    name: Kea container smoke test
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out Foreman Proxy
+        uses: actions/checkout@v7
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y podman jq curl
+
+      - name: Build, start and verify Kea
+        run: ./test/integration/kea/scripts/start.sh
+
+      - name: Show Kea logs on failure
+        if: failure()
+        run: podman logs smart-proxy-kea-test || true
+
+      - name: Stop Kea test container
+        if: always()
+        run: ./test/integration/kea/scripts/stop.sh
+
   result:
     if: always()
     name: Test suite
     runs-on: ubuntu-24.04
     needs:
       - tests
+      - kea_smoke_test
     steps:
       - name: Decide whether the needed jobs succeeded or failed
         uses: re-actors/alls-green@release/v1
