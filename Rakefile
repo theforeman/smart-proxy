@@ -21,6 +21,17 @@ Rake::TestTask.new(:test) do |t|
   t.ruby_opts = ["-W1"]
 end
 
+desc 'Run Kea integration tests against a running Kea server.'
+Rake::TestTask.new('test:kea_integration') do |t|
+  t.libs << '.'
+  t.libs << 'lib'
+  t.libs << 'test'
+  t.libs << 'modules'
+  t.test_files = FileList['test/dhcp_kea/kea_live_integration.rb']
+  t.options = '--verbose'
+  t.ruby_opts = ['-W1']
+end
+
 begin
   require 'rdoc/task'
 rescue LoadError
