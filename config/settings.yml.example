@@ -7,6 +7,14 @@
 #:ssl_ca_file: ssl/certs/ca.pem
 #:ssl_private_key: ssl/private_keys/fqdn.key
 
+# Additional certificates, each with a different key type, served to clients that
+# do not support the ssl_certificate algorithm (e.g. RSA alongside ML-DSA).
+# Like ssl_certificate, each file may contain intermediate CA certificates after the leaf.
+# Defaults to an empty list when unset, serving only ssl_certificate.
+#:ssl_additional_certificates:
+#  - :cert: ssl/certs/fqdn-rsa.pem
+#    :key: ssl/private_keys/fqdn-rsa.key
+
 # TLS cipher string passed directly to OpenSSL. Accepts any valid OpenSSL cipher
 # string. When unset, foreman-proxy auto-detects: 'PROFILE=SYSTEM' is used if
 # /etc/crypto-policies/back-ends/opensslcnf.config, otherwise 'HIGH' is used

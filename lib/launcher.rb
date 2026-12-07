@@ -81,6 +81,9 @@ module Proxy
 
       tls_ciphers = resolve_tls_ciphers
       cipher_list, ciphersuites = validate_tls_ciphers!(tls_ciphers)
+      ssl_private_key = load_ssl_private_key(settings.ssl_private_key)
+      additional_certificates = load_additional_certificates(settings.ssl_additional_certificates)
+      ensure_distinct_key_types!([ssl_private_key] + additional_certificates.map { |_cert, key| key })
 
       ssl_certs = load_ssl_certificates(settings.ssl_certificate)
       extra_chain = ssl_certs.drop(1)
@@ -95,8 +98,9 @@ module Proxy
         :Logger => ::Proxy::LogBuffer::Decorator.instance,
         :SSLEnable => true,
         :SSLVerifyClient => OpenSSL::SSL::VERIFY_PEER,
-        :SSLPrivateKey => load_ssl_private_key(settings.ssl_private_key),
+        :SSLPrivateKey => ssl_private_key,
         :SSLCertificate => ssl_certs.first,
+        :SSLAdditionalCertificates => additional_certificates,
         :SSLCACertificateFile => settings.ssl_ca_file,
         :SSLOptions => build_ssl_options,
         :SSLCiphers => cipher_list,
@@ -222,6 +226,36 @@ module Proxy
       raise e
     end
 
+    def load_additional_certificates(entries)
+      return [] if entries.nil?
+      raise "Invalid ssl_additional_certificates value #{entries.inspect}: must be a list" unless entries.is_a?(Array)
+
+      entries.map { |entry| load_additional_certificate(entry) }
+    end
+
+    def load_additional_certificate(entry)
+      unless entry.is_a?(Hash) && entry[:cert] && entry[:key]
+        raise "Invalid ssl_additional_certificates entry #{entry.inspect}: :cert: and :key: are required"
+      end
+
+      cert, *chain = load_ssl_certificates(entry[:cert])
+      # nil, unlike an empty chain, keeps OpenSSL building one from ssl_ca_file
+      [cert, load_ssl_private_key(entry[:key]), (chain unless chain.empty?)]
+    end
+
+    # OpenSSL holds one certificate per key type and silently replaces duplicates
+    def ensure_distinct_key_types!(keys)
+      key_types = keys.map do |key|
+        algorithm = OpenSSL::ASN1.decode(key.public_to_der).value[0].value[0]
+        algorithm.sn || algorithm.oid
+      end
+      duplicates = key_types.tally.select { |_type, count| count > 1 }.keys
+      return if duplicates.empty?
+
+      raise "ssl_certificate and ssl_additional_certificates must use distinct key types, " \
+            "found duplicates: #{duplicates.join(', ')}"
+    end
+
     def webrick_server(app, addresses, port)
       server = ::WEBrick::HTTPServer.new(app)
       begin
@@ -240,6 +274,9 @@ module Proxy
       if app[:SSLEnable]
         server.ssl_context.min_version = app[:SSLMinVersion] if app[:SSLMinVersion]
         server.ssl_context.ciphersuites = app[:SSLCiphersuites] if app[:SSLCiphersuites]
+        Array(app[:SSLAdditionalCertificates]).each do |cert, key, chain|
+          server.ssl_context.add_certificate(cert, key, chain)
+        end
       end
 
       server

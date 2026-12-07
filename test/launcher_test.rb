@@ -201,19 +201,35 @@ class LauncherWebrickSslTest < Test::Unit::TestCase
     OpenSSL::SSL::SSLContext.any_instance.expects(:ciphersuites=).never
     @launcher.webrick_server(@ssl_app, [], 8443)
   end
+
+  def test_webrick_server_adds_additional_certificates
+    cert, key = @ssl_app.values_at(:SSLCertificate, :SSLPrivateKey)
+    @ssl_app[:SSLAdditionalCertificates] = [[cert, key, nil]]
+    OpenSSL::SSL::SSLContext.any_instance.expects(:add_certificate).with(cert, key, nil)
+    @launcher.webrick_server(@ssl_app, [], 8443)
+  end
+
+  def test_webrick_server_skips_additional_certificates_when_absent
+    OpenSSL::SSL::SSLContext.any_instance.expects(:add_certificate).never
+    @launcher.webrick_server(@ssl_app, [], 8443)
+  end
 end
 
 class LauncherSslCipherTest < Test::Unit::TestCase
   SSL_FIXTURES = File.expand_path(File.join(__dir__, 'fixtures', 'ssl')).freeze
 
-  def launcher_with_cipher(cipher)
+  def launcher_with(**overrides)
     settings = Proxy::Settings::Global.new(
-      tls_ciphers: cipher,
       ssl_private_key: File.join(SSL_FIXTURES, 'private_keys', 'server.example.com.pem'),
       ssl_certificate: File.join(SSL_FIXTURES, 'certs', 'server.example.com.pem'),
-      ssl_ca_file:     File.join(SSL_FIXTURES, 'certs', 'ca.pem')
+      ssl_ca_file:     File.join(SSL_FIXTURES, 'certs', 'ca.pem'),
+      **overrides
     )
     Proxy::Launcher.new(settings)
+  end
+
+  def launcher_with_cipher(cipher)
+    launcher_with(tls_ciphers: cipher)
   end
 
   def test_server_raises_on_invalid_cipher_string
@@ -223,6 +239,50 @@ class LauncherSslCipherTest < Test::Unit::TestCase
       launcher.webrick_server(app.merge(AccessLog: [Logger.new('/dev/null')]), ['localhost'], 0)
     end
     assert_match(/NOT_A_VALID_CIPHER_STRING!!!/, error.message)
+  end
+
+  def certificate_entry(name)
+    {
+      cert: File.join(SSL_FIXTURES, 'certs', "#{name}.pem"),
+      key:  File.join(SSL_FIXTURES, 'private_keys', "#{name}.pem"),
+    }
+  end
+
+  def https_app_error(additional_certificates)
+    launcher = launcher_with(ssl_additional_certificates: additional_certificates)
+    assert_raises(RuntimeError) { launcher.https_app(0, []) }.message
+  end
+
+  def test_https_app_loads_additional_certificates
+    launcher = launcher_with(ssl_additional_certificates: [certificate_entry('server-ec.example.com')])
+    cert, key, chain = launcher.https_app(0, [])[:SSLAdditionalCertificates].first
+    assert_kind_of OpenSSL::X509::Certificate, cert
+    assert_kind_of OpenSSL::PKey::EC, key
+    assert_nil chain
+  end
+
+  def test_https_app_rejects_additional_certificate_with_primary_key_type
+    assert_match(/distinct key types.*rsaEncryption/, https_app_error([certificate_entry('client.example.com')]))
+  end
+
+  def test_https_app_rejects_additional_certificates_with_same_key_type
+    entry = certificate_entry('server-ec.example.com')
+    assert_match(/distinct key types.*id-ecPublicKey/, https_app_error([entry, entry]))
+  end
+
+  def test_https_app_rejects_invalid_additional_certificate_entries
+    entry = certificate_entry('server-ec.example.com')
+    [entry.slice(:cert), entry[:cert], entry.transform_keys(&:to_s)].each do |invalid|
+      assert_match(/:cert: and :key: are required/, https_app_error([invalid]))
+    end
+  end
+
+  def test_https_app_rejects_additional_certificates_that_are_not_a_list
+    assert_match(/must be a list/, https_app_error(certificate_entry('server-ec.example.com')))
+  end
+
+  def test_https_app_defaults_additional_certificates_to_empty
+    assert_empty launcher_with_cipher(nil).https_app(0, [])[:SSLAdditionalCertificates]
   end
 end
 
@@ -381,50 +441,77 @@ class LauncherSslCertificateTest < Test::Unit::TestCase
   end
 
   def test_launcher_serves_chain_to_root_only_client
-    require 'socket'
-    require 'timeout'
     Tempfile.create(['fullchain', '.pem']) do |cert_f|
       Tempfile.create(['key', '.pem']) do |key_f|
         cert_f.write(@leaf[0].to_pem + @intermediate[0].to_pem)
         cert_f.flush
         key_f.write(@leaf[1].to_pem)
         key_f.flush
-        settings = Proxy::Settings::Global.new(ssl_certificate: cert_f.path,
-                                               ssl_private_key: key_f.path,
-                                               ssl_ca_file: cert_f.path, tls_ciphers: '')
-        launcher = Proxy::Launcher.new(settings)
-        app = launcher.https_app(0, []).merge(AccessLog: [Logger.new('/dev/null')])
-        server = launcher.webrick_server(app, ['127.0.0.1'], 0)
-        port = server.listeners.first.addr[1]
-        thread = Thread.new { server.start }
-        begin
-          context = OpenSSL::SSL::SSLContext.new
-          context.verify_mode = OpenSSL::SSL::VERIFY_PEER
-          context.cert_store = OpenSSL::X509::Store.new
-          context.cert_store.add_cert(@root[0])
-          Timeout.timeout(5) do
-            TCPSocket.open('127.0.0.1', port) do |tcp|
-              ssl = OpenSSL::SSL::SSLSocket.new(tcp, context)
-              begin
-                ssl.hostname = 'localhost'
-                ssl.connect
-                ssl.post_connection_check('localhost')
-                assert_equal [@leaf[0].to_der, @intermediate[0].to_der], ssl.peer_cert_chain.map(&:to_der)
-              ensure
-                ssl.close
-              end
-            end
-          end
-        ensure
-          server.shutdown
-          thread.join(5)
-          thread.kill if thread.alive?
-        end
+        settings = { ssl_certificate: cert_f.path, ssl_private_key: key_f.path, ssl_ca_file: cert_f.path, tls_ciphers: '' }
+        assert_equal [@leaf[0].to_der, @intermediate[0].to_der], served_chain(settings, root_trusting_context).map(&:to_der)
       end
     end
   end
 
+  def test_launcher_serves_additional_certificate_with_its_own_chain
+    ec_intermediate = generate_ca('Test EC Intermediate CA', 4, @root)
+    ec_leaf = generate_leaf('localhost', 5, ec_intermediate, OpenSSL::PKey::EC.generate('prime256v1'))
+    Dir.mktmpdir do |dir|
+      files = {
+        cert:    @leaf[0].to_pem + @intermediate[0].to_pem,
+        key:     @leaf[1].to_pem,
+        ec_cert: ec_leaf[0].to_pem + ec_intermediate[0].to_pem,
+        ec_key:  ec_leaf[1].to_pem,
+      }.to_h { |name, pem| [name, File.join(dir, "#{name}.pem").tap { |path| File.write(path, pem) }] }
+      settings = {
+        ssl_certificate: files[:cert], ssl_private_key: files[:key], ssl_ca_file: files[:cert], tls_ciphers: '',
+        ssl_additional_certificates: [{ cert: files[:ec_cert], key: files[:ec_key] }]
+      }
+      context = root_trusting_context
+      context.max_version = OpenSSL::SSL::TLS1_2_VERSION
+      context.ciphers = 'ECDHE-ECDSA-AES128-GCM-SHA256'
+      assert_equal [ec_leaf[0].to_der, ec_intermediate[0].to_der], served_chain(settings, context).map(&:to_der)
+    end
+  end
+
   private
+
+  def root_trusting_context
+    context = OpenSSL::SSL::SSLContext.new
+    context.verify_mode = OpenSSL::SSL::VERIFY_PEER
+    context.cert_store = OpenSSL::X509::Store.new
+    context.cert_store.add_cert(@root[0])
+    context
+  end
+
+  def served_chain(settings, context)
+    require 'socket'
+    require 'timeout'
+    launcher = Proxy::Launcher.new(Proxy::Settings::Global.new(settings))
+    app = launcher.https_app(0, []).merge(AccessLog: [Logger.new('/dev/null')])
+    server = launcher.webrick_server(app, ['127.0.0.1'], 0)
+    port = server.listeners.first.addr[1]
+    thread = Thread.new { server.start }
+    begin
+      Timeout.timeout(5) do
+        TCPSocket.open('127.0.0.1', port) do |tcp|
+          ssl = OpenSSL::SSL::SSLSocket.new(tcp, context)
+          begin
+            ssl.hostname = 'localhost'
+            ssl.connect
+            ssl.post_connection_check('localhost')
+            ssl.peer_cert_chain
+          ensure
+            ssl.close
+          end
+        end
+      end
+    ensure
+      server.shutdown
+      thread.join(5)
+      thread.kill if thread.alive?
+    end
+  end
 
   def assert_trailing_text_is_ignored
     ["\n \t\n", "# comment\n", "arbitrary trailer\n"].each do |trailer|
@@ -457,14 +544,13 @@ class LauncherSslCertificateTest < Test::Unit::TestCase
     [cert, key]
   end
 
-  def generate_leaf(cname, serial, issuer)
-    key = OpenSSL::PKey::RSA.new(2048)
+  def generate_leaf(cname, serial, issuer, key = OpenSSL::PKey::RSA.new(2048))
     cert = OpenSSL::X509::Certificate.new
     cert.version = 2
     cert.serial = serial
     cert.subject = OpenSSL::X509::Name.parse("/CN=#{cname}")
     cert.issuer = issuer[0].subject
-    cert.public_key = key.public_key
+    cert.public_key = key
     cert.not_before = Time.now - 60
     cert.not_after = Time.now + 3600
     ef = OpenSSL::X509::ExtensionFactory.new
