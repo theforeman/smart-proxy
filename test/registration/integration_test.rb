@@ -15,6 +15,7 @@ class RegistrationApiFeaturesTest < SmartProxyRootApiTestCase
 
     refute_nil(mod)
     assert_equal('running', mod['state'], Proxy::LogBuffer::Buffer.instance.info[:failed_modules][:registration])
+    assert_equal([], mod['capabilities'])
     assert_equal({'registration_url' => nil}, response['registration']['settings'])
   end
 

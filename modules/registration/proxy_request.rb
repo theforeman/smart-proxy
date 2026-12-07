@@ -2,8 +2,10 @@ require 'proxy/request'
 
 module Proxy::Registration
   class ProxyRequest < ::Proxy::HttpRequest::ForemanRequest
+    FOREMAN_REGISTER_PATH = '/api/register'.freeze
+
     def global_register(request)
-      proxy_req = request_factory.create_get '/register',
+      proxy_req = request_factory.create_get FOREMAN_REGISTER_PATH,
                                              request_params(request),
                                              headers(request)
 
@@ -18,13 +20,13 @@ module Proxy::Registration
         # also request.params contain the same data that is in request.body, just parsed to hash,
         # in case they are nested (e.g. host hash) we need this causes problem during CGI escaping
         # therefore we only add url, everything else should be in body in this type of request
-        proxy_req = request_factory.create_post '/register',
+        proxy_req = request_factory.create_post FOREMAN_REGISTER_PATH,
                                                 request.body.read,
                                                 headers(request).merge("Content-Type" => request.content_type),
                                                 { url: register_url(request) }
       else
         # the application/json request body contains the data - JSON as a string, query contains only the URL
-        proxy_req = request_factory.create_post '/register',
+        proxy_req = request_factory.create_post FOREMAN_REGISTER_PATH,
                                                 request.body.read,
                                                 headers(request),
                                                 request_params(request)
@@ -42,7 +44,8 @@ module Proxy::Registration
     end
 
     def register_url(request)
-      Proxy::Registration::Plugin.settings.registration_url || request.env['REQUEST_URI']&.split('/register')&.first
+      Proxy::Registration::Plugin.settings.registration_url ||
+        request.env['REQUEST_URI']&.split(%r{/(?:api/)?register})&.first
     end
 
     def headers(request)

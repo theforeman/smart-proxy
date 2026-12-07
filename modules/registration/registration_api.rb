@@ -6,7 +6,7 @@ class Proxy::Registration::Api < ::Sinatra::Base
   # logger, which is a plain ::Logger with no #exception method as of Sinatra 4.
   helpers ::Proxy::Helpers
 
-  # Cache for the global registration script (GET /register).
+  # Cache for the global registration script (GET /register and optional GET /api/register).
   #
   # The script is identical for all hosts sharing the same registration
   # parameters (org, location, hostgroup, activation keys) and auth context,
