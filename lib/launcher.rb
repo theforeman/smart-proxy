@@ -188,9 +188,13 @@ module Proxy
 
     def load_ssl_private_key(path)
       OpenSSL::PKey.read(File.read(path))
-    rescue Exception => e
-      logger.error "Unable to load private SSL key. Are the values correct in settings.yml and do permissions allow reading?", e
-      raise e
+    rescue SystemCallError => e
+      logger.error "Unable to read private SSL key from #{path}: #{e.message}", e
+      raise
+    rescue OpenSSL::OpenSSLError => e
+      logger.error "Unable to load private SSL key from #{path}: #{e.message}. " \
+                   "Check that the key is valid and its algorithm is supported by this Ruby/OpenSSL build.", e
+      raise
     end
 
     def load_ssl_certificates(path)
@@ -212,23 +216,20 @@ module Proxy
                   end
                 end
               end
-      raise OpenSSL::X509::CertificateError, "No certificates found in #{path}. Are the values correct in settings.yml?" if certs.nil? || certs.empty?
+      raise OpenSSL::X509::CertificateError, "No certificates found in #{path}" if certs.nil? || certs.empty?
       certs
-    rescue Errno::ENOENT, Errno::EACCES => e
-      logger.error "Unable to read SSL certificate file #{path}. Do permissions allow reading?", e
-      raise e
-    rescue OpenSSL::X509::CertificateError => e
-      logger.error "Unable to parse SSL certificate in #{path}.", e
-      raise e
+    rescue SystemCallError => e
+      logger.error "Unable to read SSL certificate from #{path}: #{e.message}", e
+      raise
+    rescue OpenSSL::OpenSSLError => e
+      logger.error "Unable to load SSL certificate from #{path}: #{e.message}. " \
+                   "Check that the certificate is valid and its algorithm is supported by this Ruby/OpenSSL build.", e
+      raise
     end
 
     def webrick_server(app, addresses, port)
       server = ::WEBrick::HTTPServer.new(app)
-      begin
-        addresses.each { |a| server.listen(a, port) }
-      rescue ::OpenSSL::SSL::SSLError => e
-        raise "Invalid tls_ciphers value '#{app[:SSLCiphers]}': #{e.message}"
-      end
+      addresses.each { |a| server.listen(a, port) }
       server.mount "/", WEBRICK_HANDLER, app[:app]
 
       # WEBrick 1.9.x does not support :SSLMinVersion in its config hash, so we
@@ -240,9 +241,15 @@ module Proxy
       if app[:SSLEnable]
         server.ssl_context.min_version = app[:SSLMinVersion] if app[:SSLMinVersion]
         server.ssl_context.ciphersuites = app[:SSLCiphersuites] if app[:SSLCiphersuites]
+        # Validate the certificate and key before accepting connections.
+        server.ssl_context.setup
       end
 
       server
+    rescue OpenSSL::OpenSSLError => e
+      logger.error "Unable to configure HTTPS with certificate #{settings.ssl_certificate} and private key #{settings.ssl_private_key} " \
+                   "(tls_ciphers: #{app[:SSLCiphers].inspect}, tls_ciphersuites: #{app[:SSLCiphersuites].inspect}): #{e.message}"
+      raise
     end
 
     def launch
