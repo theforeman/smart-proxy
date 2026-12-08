@@ -24,6 +24,110 @@ class LauncherTest < Test::Unit::TestCase
   end
 end
 
+class LauncherSslPrivateKeyTest < Test::Unit::TestCase
+  def setup
+    @launcher = Proxy::Launcher.new
+  end
+
+  def test_reports_missing_private_key
+    path = '/fake/path'
+    expected_error = Errno::ENOENT.new(path)
+
+    File.expects(:read).with(path).raises(expected_error)
+
+    @launcher.logger.expects(:error).with(
+      "Unable to read private SSL key from #{path}: #{expected_error.message}",
+      expected_error
+    )
+
+    raised_error = assert_raises(Errno::ENOENT) do
+      @launcher.load_ssl_private_key(path)
+    end
+
+    assert_same expected_error, raised_error
+  end
+
+  def test_reports_malformed_private_key
+    path = '/fake/path'
+    File.expects(:read).with(path).returns('this is not a valid private key')
+
+    logged_message = nil
+    logged_error = nil
+    @launcher.logger.expects(:error).with do |message, error|
+      logged_message = message
+      logged_error = error
+      true
+    end
+
+    raised_error = assert_raises(OpenSSL::PKey::PKeyError) do
+      @launcher.load_ssl_private_key(path)
+    end
+
+    assert_same raised_error, logged_error
+    assert_include logged_message, "Unable to load private SSL key from #{path}"
+    assert_include logged_message, raised_error.message
+    assert_include logged_message, 'Check that the key is valid and its algorithm is supported by this Ruby/OpenSSL build'
+  end
+
+  def test_loads_valid_private_key
+    path = File.expand_path('fixtures/ssl/private_keys/server.example.com.pem', __dir__)
+    @launcher.logger.expects(:error).never
+
+    key = @launcher.load_ssl_private_key(path)
+    public_key_path = File.expand_path('fixtures/ssl/public_keys/server.example.com.pem', __dir__)
+    expected_public_key = OpenSSL::PKey.read(File.read(public_key_path))
+
+    assert_kind_of OpenSSL::PKey::PKey, key
+    assert_equal expected_public_key.public_to_der, key.public_to_der
+  end
+
+  def test_reports_unknown_private_key_algorithm
+    fixture_path = File.expand_path('fixtures/ssl/private_keys/server.example.com.pem', __dir__)
+    key = OpenSSL::PKey.read(File.read(fixture_path))
+    container = OpenSSL::ASN1.decode(key.private_to_der)
+    # Replace rsaEncryption with an algorithm identifier OpenSSL does not recognize.
+    container.value[1].value[0] = OpenSSL::ASN1::ObjectId.new('1.3.6.1.4.1.55555.54584')
+
+    path = '/fake/path'
+    File.expects(:read).with(path).returns(container.to_der)
+
+    logged_message = nil
+    logged_error = nil
+    @launcher.logger.expects(:error).with do |message, error|
+      logged_message = message
+      logged_error = error
+      true
+    end
+
+    raised_error = assert_raises(OpenSSL::PKey::PKeyError) do
+      @launcher.load_ssl_private_key(path)
+    end
+
+    assert_same raised_error, logged_error
+    assert_include logged_message, "Unable to load private SSL key from #{path}"
+    assert_include logged_message, raised_error.message
+    assert_include logged_message, 'Check that the key is valid and its algorithm is supported by this Ruby/OpenSSL build'
+  end
+
+  def test_reports_unreadable_private_key
+    path = '/fake/path'
+    expected_error = Errno::EACCES.new(path)
+
+    File.expects(:read).with(path).raises(expected_error)
+
+    @launcher.logger.expects(:error).with(
+      "Unable to read private SSL key from #{path}: #{expected_error.message}",
+      expected_error
+    )
+
+    raised_error = assert_raises(Errno::EACCES) do
+      @launcher.load_ssl_private_key(path)
+    end
+
+    assert_same expected_error, raised_error
+  end
+end
+
 class LauncherHostAuthorizationTest < Test::Unit::TestCase
   def test_warns_when_permitted_hosts_are_not_enforced
     settings = Proxy::Settings::Global.new(permitted_hosts: ['proxy.example.com'])
@@ -201,6 +305,31 @@ class LauncherWebrickSslTest < Test::Unit::TestCase
     OpenSSL::SSL::SSLContext.any_instance.expects(:ciphersuites=).never
     @launcher.webrick_server(@ssl_app, [], 8443)
   end
+
+  def test_reports_certificate_key_mismatch
+    @ssl_app[:SSLPrivateKey] = OpenSSL::PKey::RSA.new(2048)
+    settings = Proxy::Settings::Global.new(
+      ssl_certificate: '/fake/server.crt',
+      ssl_private_key: '/fake/server.key'
+    )
+    launcher = Proxy::Launcher.new(settings)
+
+    logged_message = nil
+    launcher.logger.expects(:error).with do |message|
+      logged_message = message
+      true
+    end
+
+    raised_error = assert_raises(OpenSSL::SSL::SSLError) do
+      launcher.webrick_server(@ssl_app, [], 0)
+    end
+
+    assert_include logged_message, 'Unable to configure HTTPS'
+    assert_include logged_message, settings.ssl_certificate
+    assert_include logged_message, settings.ssl_private_key
+    assert_include logged_message, raised_error.message
+    assert_include logged_message, 'tls_ciphers: nil, tls_ciphersuites: nil'
+  end
 end
 
 class LauncherSslCipherTest < Test::Unit::TestCase
@@ -219,10 +348,19 @@ class LauncherSslCipherTest < Test::Unit::TestCase
   def test_server_raises_on_invalid_cipher_string
     launcher = launcher_with_cipher('NOT_A_VALID_CIPHER_STRING!!!')
     app = launcher.https_app(0, [])
-    error = assert_raises(RuntimeError) do
-      launcher.webrick_server(app.merge(AccessLog: [Logger.new('/dev/null')]), ['localhost'], 0)
+    logged_message = nil
+    launcher.logger.expects(:error).with do |message|
+      logged_message = message
+      true
     end
-    assert_match(/NOT_A_VALID_CIPHER_STRING!!!/, error.message)
+
+    raised_error = assert_raises(OpenSSL::SSL::SSLError) do
+      launcher.webrick_server(app, ['localhost'], 0)
+    end
+
+    assert_include logged_message, 'Unable to configure HTTPS'
+    assert_include logged_message, 'NOT_A_VALID_CIPHER_STRING!!!'
+    assert_include logged_message, raised_error.message
   end
 end
 
@@ -236,12 +374,13 @@ class LauncherSslCertificateTest < Test::Unit::TestCase
   end
 
   def test_load_ssl_certificates_single_cert
+    @launcher.logger.expects(:error).never
     Tempfile.create(['cert', '.pem']) do |f|
       f.write(@leaf[0].to_pem)
       f.flush
       certs = @launcher.load_ssl_certificates(f.path)
       assert_equal 1, certs.size
-      assert_equal @leaf[0].subject.to_s, certs[0].subject.to_s
+      assert_equal @leaf[0].to_der, certs[0].to_der
     end
   end
 
@@ -267,7 +406,39 @@ class LauncherSslCertificateTest < Test::Unit::TestCase
   end
 
   def test_load_ssl_certificates_unreadable_file_raises
-    assert_raises(Errno::ENOENT) { @launcher.load_ssl_certificates('/nonexistent/cert.pem') }
+    path = '/fake/path'
+    expected_error = Errno::ENOENT.new(path)
+
+    File.expects(:binread).with(path).raises(expected_error)
+
+    @launcher.logger.expects(:error).with(
+      "Unable to read SSL certificate from #{path}: #{expected_error.message}",
+      expected_error
+    )
+
+    raised_error = assert_raises(Errno::ENOENT) do
+      @launcher.load_ssl_certificates(path)
+    end
+
+    assert_same expected_error, raised_error
+  end
+
+  def test_reports_unreadable_certificate
+    path = '/fake/path'
+    expected_error = Errno::EACCES.new(path)
+
+    File.expects(:binread).with(path).raises(expected_error)
+
+    @launcher.logger.expects(:error).with(
+      "Unable to read SSL certificate from #{path}: #{expected_error.message}",
+      expected_error
+    )
+
+    raised_error = assert_raises(Errno::EACCES) do
+      @launcher.load_ssl_certificates(path)
+    end
+
+    assert_same expected_error, raised_error
   end
 
   def test_https_app_sets_extra_chain_cert_with_fullchain
@@ -362,7 +533,22 @@ class LauncherSslCertificateTest < Test::Unit::TestCase
     Tempfile.create(['malformed', '.pem']) do |f|
       f.write(@leaf[0].to_pem + "-----BEGIN CERTIFICATE-----\ninvalid\n-----END CERTIFICATE-----\n")
       f.flush
-      assert_raises(OpenSSL::X509::CertificateError) { @launcher.load_ssl_certificates(f.path) }
+      logged_message = nil
+      logged_error = nil
+      @launcher.logger.expects(:error).with do |message, error|
+        logged_message = message
+        logged_error = error
+        true
+      end
+
+      raised_error = assert_raises(OpenSSL::X509::CertificateError) do
+        @launcher.load_ssl_certificates(f.path)
+      end
+
+      assert_same raised_error, logged_error
+      assert_include logged_message, "Unable to load SSL certificate from #{f.path}"
+      assert_include logged_message, raised_error.message
+      assert_include logged_message, 'Check that the certificate is valid and its algorithm is supported by this Ruby/OpenSSL build'
     end
   end
 
