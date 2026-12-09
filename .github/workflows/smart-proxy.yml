@@ -72,6 +72,7 @@ jobs:
   kea_smoke_test:
     name: Kea container smoke test
     runs-on: ubuntu-24.04
+    needs: setup_matrix
     steps:
       - name: Check out Foreman Proxy
         uses: actions/checkout@v7
@@ -87,7 +88,7 @@ jobs:
       - name: Set up Ruby
         uses: ruby/setup-ruby@v1
         with:
-          ruby-version: '3.2'
+          ruby-version: ${{ fromJson(needs.setup_matrix.outputs.matrix).ruby[0] }}
           bundler-cache: true
 
       - name: Build, start and verify Kea

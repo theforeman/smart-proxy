@@ -8,11 +8,10 @@ RUN dnf -y install ca-certificates kea kea-hooks postgresql postgresql-server \
     && chown -R kea:kea /run/kea /var/lib/kea
 
 COPY config/kea-dhcp4.conf /etc/kea/kea-dhcp4.conf
-COPY config/kea-ctrl-agent.conf /etc/kea/kea-ctrl-agent.conf
 COPY scripts/entrypoint.sh /usr/local/bin/kea-test-entrypoint
 
 RUN chmod 0755 /usr/local/bin/kea-test-entrypoint \
-    && chmod 0644 /etc/kea/kea-dhcp4.conf /etc/kea/kea-ctrl-agent.conf
+    && chmod 0644 /etc/kea/kea-dhcp4.conf
 
 EXPOSE 18123/tcp
 ENTRYPOINT ["/usr/local/bin/kea-test-entrypoint"]

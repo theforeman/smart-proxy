@@ -1,4 +1,3 @@
-
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
@@ -13,7 +12,7 @@ if podman container exists "$CONTAINER"; then
 fi
 
 cleanup_on_error() {
-  echo 'Kea test container failed startup or verification.' >&2
+  echo 'Kea test container failed to start.' >&2
 
   if podman container exists "$CONTAINER"; then
     podman logs "$CONTAINER" >&2 || true
@@ -30,8 +29,6 @@ podman run --detach --name "$CONTAINER" \
   --publish "127.0.0.1:${PORT}:18123/tcp" \
   "$IMAGE" >/dev/null
 
-KEA_TEST_PORT="$PORT" "$ROOT/scripts/verify.sh"
-
 trap - ERR
 
-printf 'Kea test service available at http://127.0.0.1:%s/\n' "$PORT"
+printf 'Started Kea test container %s. API URL http://127.0.0.1:%s/\n' "$CONTAINER" "$PORT"
