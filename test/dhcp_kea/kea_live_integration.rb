@@ -11,14 +11,38 @@ require 'dhcp_kea/dhcp_kea_main'
 class DhcpKeaLiveIntegrationTest < Test::Unit::TestCase
   SUBNET = '192.168.122.0'.freeze
 
-  def setup
-    WebMock.allow_net_connect!
-
-    @url = ENV.fetch('KEA_CONTROL_AGENT_URL', 'http://127.0.0.1:18123/')
+  def self.kea_client(timeout: 5)
+    url = ENV.fetch('KEA_CONTROL_AGENT_URL', 'http://127.0.0.1:18123/')
     username = ENV.fetch('KEA_CONTROL_AGENT_USERNAME', 'kea')
     password = ENV.fetch('KEA_CONTROL_AGENT_PASSWORD', 'kea')
 
-    @client = Proxy::DHCP::Kea::KeaApiClient.new(@url, username, password)
+    Proxy::DHCP::Kea::KeaApiClient.new(url, username, password, timeout: timeout)
+  end
+
+  def self.startup
+    WebMock.allow_net_connect!
+    client = kea_client(timeout: 2)
+    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 30
+
+    begin
+      client.subnets
+    rescue Proxy::DHCP::Error => e
+      if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
+        abort "Kea API at #{client.api_url} did not become ready. #{e.message}"
+      end
+
+      sleep 1
+      retry
+    end
+  ensure
+    WebMock.disable_net_connect!
+  end
+
+  def setup
+    WebMock.allow_net_connect!
+
+    @client = self.class.kea_client
+    @url = @client.api_url.to_s
     @provider = Proxy::DHCP::Kea::Provider.new(@client, nil, Proxy::DHCP::FreeIps.new)
 
     @subnet_config = @client.subnets.find do |subnet|

@@ -1,21 +1,16 @@
 #!/usr/bin/env bash
-# Start a disposable PostgreSQL + Kea DHCPv4 + Kea Control Agent environment.
+# Start a disposable PostgreSQL + Kea DHCPv4
 set -Eeuo pipefail
 
 PGDATA=${PGDATA:-/var/lib/pgsql/data}
 export PGDATA
 pg_started=false
 dhcp_pid=''
-agent_pid=''
 
 shutdown() {
   local status=$?
   trap - EXIT INT TERM
 
-  if [[ -n "$agent_pid" ]]; then
-    kill "$agent_pid" 2>/dev/null || true
-    wait "$agent_pid" 2>/dev/null || true
-  fi
   if [[ -n "$dhcp_pid" ]]; then
     kill "$dhcp_pid" 2>/dev/null || true
     wait "$dhcp_pid" 2>/dev/null || true
@@ -63,8 +58,6 @@ install -d -m 0750 -o kea -g kea /run/kea /var/lib/kea
 # Listen on an unprivileged DHCP port; no real DHCP traffic leaves this image.
 kea-dhcp4 -c /etc/kea/kea-dhcp4.conf -p 1067 &
 dhcp_pid=$!
-kea-ctrl-agent -c /etc/kea/kea-ctrl-agent.conf &
-agent_pid=$!
 
-# Exit if either component fails. The EXIT trap reaps both and stops PostgreSQL.
-wait -n "$dhcp_pid" "$agent_pid"
+# The EXIT trap stops PostgreSQL when Kea exits.
+wait -n "$dhcp_pid"
