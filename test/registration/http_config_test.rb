@@ -26,15 +26,15 @@ class RegistrationHttpConfigTest < Test::Unit::TestCase
     Proxy::Registration::Plugin.load_test_settings
   end
 
-  def test_register_path
-    stub_request(:get, "#{@foreman_url}/api/register").to_return(body: 'template')
+  def test_register_passes_through_to_foreman_register
+    stub_request(:get, "#{@foreman_url}/register").to_return(body: 'template')
 
     get '/register'
     assert last_response.ok?
     assert_match('template', last_response.body)
   end
 
-  def test_api_register_alias_still_works
+  def test_api_register_passes_through_to_foreman_api_register
     stub_request(:get, "#{@foreman_url}/api/register").to_return(body: 'template')
 
     get '/api/register'
