@@ -1,7 +1,7 @@
 require 'test_helper'
 require 'tmpdir'
 
-class ProxyUtilTest < Test::Unit::TestCase
+class ProxyUtilTest < Minitest::Test
   class UtilClass; extend Proxy::Util; end
 
   def test_util_should_support_path
@@ -45,7 +45,7 @@ class ProxyUtilTest < Test::Unit::TestCase
 
       task = Proxy::Util::CommandTask.new(command).start(rlimit_fsize: limit)
 
-      assert_not_equal 0, task.join
+      refute_equal 0, task.join
       assert_equal limit, File.size(path)
     end
   end

@@ -4,7 +4,7 @@ require 'smart_proxy_main'
 
 # Rack 3 no longer makes rack.input rewindable by default; smart_proxy_main
 # restores Rack 2 behaviour by using ::Rack::RewindableInput::Middleware.
-class RewindableInputIntegrationTest < Test::Unit::TestCase
+class RewindableInputIntegrationTest < Minitest::Test
   include Proxy::IntegrationTestCase
 
   class RewindableInputApp < ::Sinatra::Base
@@ -37,7 +37,7 @@ class RewindableInputIntegrationTest < Test::Unit::TestCase
     else
       # Rack 2 makes rack.input rewindable on its own; the middleware does not
       # exist there and must not be referenced unconditionally.
-      assert_not_includes middleware.map(&:name), 'Rack::RewindableInput::Middleware'
+      refute_includes middleware.map(&:name), 'Rack::RewindableInput::Middleware'
     end
   end
 
@@ -72,7 +72,7 @@ class RewindableInputIntegrationTest < Test::Unit::TestCase
 
   def test_non_rewindable_stream_becomes_rewindable
     unless defined?(::Rack::RewindableInput::Middleware)
-      omit 'Rack 2 makes rack.input rewindable natively; nothing to wrap'
+      skip 'Rack 2 makes rack.input rewindable natively; nothing to wrap'
     end
     Proxy::LogBuffer::Decorator.any_instance.stubs(:trace?).returns(true)
     env = Rack::MockRequest.env_for('/echo',

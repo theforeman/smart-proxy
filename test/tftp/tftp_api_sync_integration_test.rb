@@ -9,7 +9,7 @@ require 'zlib'
 require 'tftp/tftp_plugin'
 require 'tftp/tftp_api'
 
-class TftpApiExtractionInProgressIntegrationTest < Test::Unit::TestCase
+class TftpApiExtractionInProgressIntegrationTest < Minitest::Test
   def test_legacy_host_config_proceeds_while_real_archive_download_is_in_progress
     tftp_root = Dir.mktmpdir('tftp-sync-integration-')
     universe_path = 'bootloader-universe/pxegrub2/debian/12/x86_64'
