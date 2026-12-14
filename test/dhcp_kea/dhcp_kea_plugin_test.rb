@@ -2,7 +2,7 @@ require 'test_helper'
 require 'dhcp/dhcp'
 require 'dhcp_kea/dhcp_kea'
 
-class DhcpKeaPluginTest < ::Test::Unit::TestCase
+class DhcpKeaPluginTest < Minitest::Test
   def test_default_settings
     Proxy::DHCP::Kea::Plugin.load_test_settings
     settings = Proxy::DHCP::Kea::Plugin.settings
@@ -21,7 +21,7 @@ class DhcpKeaPluginTest < ::Test::Unit::TestCase
     settings = Proxy::DHCP::Kea::Plugin.default_settings
     loader = Proxy::DefaultModuleLoader.new(Proxy::DHCP::Kea::Plugin, ::Proxy::DependencyInjection::Container.new)
 
-    error = assert_raise(Proxy::Error::ConfigurationError) do
+    error = assert_raises(Proxy::Error::ConfigurationError) do
       loader.validate_settings(Proxy::DHCP::Kea::Plugin, settings)
     end
 
