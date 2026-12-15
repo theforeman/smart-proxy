@@ -1,3 +1,15 @@
+# Opt-in scalability benchmark for the Kea DHCP provider.
+#
+# Run from the repository root:
+#   KEA_BENCHMARK=1 KEA_RESERVATIONS=10000 \
+#     bundle exec ruby -Ilib -Imodules test/dhcp_kea/kea_benchmark.rb
+#
+# Measures free IP lookup and reservation listing against
+# a 10.0.0.0/8 subnet using a disposable Kea container.
+#
+# Requires Linux and Podman.
+# Memory measurements cover the Ruby process only.
+
 abort 'Set KEA_BENCHMARK=1 to run this benchmark' unless ENV['KEA_BENCHMARK'] == '1'
 
 ENV['RACK_ENV'] = 'test'
@@ -138,7 +150,23 @@ def run_benchmark(port)
     end
   end
 
-  measure('all_hosts', ->(hosts) { hosts.size == COUNT }) do
+  valid_hosts = lambda do |hosts|
+    next false unless hosts.size == COUNT
+
+    isolated do
+      offsets = hosts.map do |host|
+        Proxy::DHCP.ipv4_to_i(host.ip) - BASE
+      end
+
+      unless offsets.sort == (1..COUNT).to_a
+        raise 'Missing, duplicate or unexpected reservation IPs'
+      end
+    end
+
+    true
+  end
+
+  measure('all_hosts', valid_hosts) do
     provider.all_hosts(NETWORK)
   end
 end
