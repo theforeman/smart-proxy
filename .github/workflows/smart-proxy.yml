@@ -91,19 +91,33 @@ jobs:
           ruby-version: ${{ fromJson(needs.setup_matrix.outputs.matrix).ruby[0] }}
           bundler-cache: true
 
-      - name: Build, start and verify Kea
-        run: ./test/integration/kea/scripts/start.sh
-
       - name: Run Kea provider integration tests
         run: bundle exec rake test:kea_integration
 
-      - name: Show Kea logs on failure
-        if: failure()
-        run: podman logs smart-proxy-kea-test || true
+  redfish_smoke_test:
+    name: Redfish BMC API integration test
+    runs-on: ubuntu-24.04
+    needs: setup_matrix
+    steps:
+      - name: Check out Foreman Proxy
+        uses: actions/checkout@v7
 
-      - name: Stop Kea test container
-        if: always()
-        run: ./test/integration/kea/scripts/stop.sh
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get -qq -y install \
+            podman curl openssl \
+            build-essential libcurl4-openssl-dev zlib1g-dev \
+            libvirt-dev libsystemd-dev libkrb5-dev
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{ fromJson(needs.setup_matrix.outputs.matrix).ruby[0] }}
+          bundler-cache: true
+
+      - name: Run BMC API integration tests
+        run: bundle exec rake test:redfish_integration
 
   result:
     if: always()
@@ -112,6 +126,7 @@ jobs:
     needs:
       - tests
       - kea_smoke_test
+      - redfish_smoke_test
     steps:
       - name: Decide whether the needed jobs succeeded or failed
         uses: re-actors/alls-green@release/v1
