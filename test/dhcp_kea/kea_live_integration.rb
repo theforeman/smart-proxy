@@ -12,7 +12,9 @@ class DhcpKeaLiveIntegrationTest < Test::Unit::TestCase
   SUBNET = '192.168.122.0'.freeze
 
   def self.kea_client(timeout: 5)
-    url = ENV.fetch('KEA_CONTROL_AGENT_URL', 'http://127.0.0.1:18123/')
+    url = ENV.fetch('KEA_CONTROL_AGENT_URL') do
+      "http://127.0.0.1:#{ENV.fetch('KEA_TEST_PORT', '18123')}/"
+    end
     username = ENV.fetch('KEA_CONTROL_AGENT_USERNAME', 'kea')
     password = ENV.fetch('KEA_CONTROL_AGENT_PASSWORD', 'kea')
 

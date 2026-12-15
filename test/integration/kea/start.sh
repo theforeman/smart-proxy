@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 IMAGE=${KEA_TEST_IMAGE:-localhost/smart-proxy-kea-test:dev}
 CONTAINER=${KEA_TEST_CONTAINER:-smart-proxy-kea-test}
 PORT=${KEA_TEST_PORT:-18123}
 
 if podman container exists "$CONTAINER"; then
-  echo "Container '$CONTAINER' already exists. Run scripts/stop.sh first." >&2
+  echo "Container '$CONTAINER' already exists. Run stop.sh first." >&2
   exit 1
 fi
 
