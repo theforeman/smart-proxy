@@ -54,6 +54,23 @@ class TftpTest < Test::Unit::TestCase
     FileUtils.rm_rf parent if parent
   end
 
+  def test_fetch_boot_file_does_not_create_universe_directories_while_deletion_holds_the_release_lock
+    root = Dir.mktmpdir
+    Proxy::TFTP::Plugin.settings.stubs(:tftproot).returns(root)
+    destination = 'bootloader-universe/pxegrub2/debian/12/x86_64/boot.iso'
+    release_directory = File.join(root, 'bootloader-universe/pxegrub2/debian/12')
+
+    Proxy::TFTP::DIR_LOCK.with_write([release_directory]) do
+      error = assert_raises(Proxy::TFTP::BootFilesInProgress) do
+        Proxy::TFTP.fetch_boot_file(destination, 'https://mirror.example.test/boot.iso', nil, exact_destination: true)
+      end
+      assert_equal 409, error.status_code
+      assert !File.exist?(release_directory)
+    end
+  ensure
+    FileUtils.rm_rf(root) if root
+  end
+
   def test_fetch_boot_file_rejects_a_download_when_its_directory_is_busy
     root = Dir.mktmpdir
     Proxy::TFTP::Plugin.settings.stubs(:tftproot).returns(root)

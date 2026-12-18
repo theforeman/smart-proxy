@@ -199,6 +199,191 @@ class TftpApiTest < Test::Unit::TestCase
     assert !File.exist?(root)
   end
 
+  def test_api_deletes_only_recorded_universe_files_for_both_architectures
+    %w[x86_64 aarch64].each do |arch|
+      directory = File.join(@tftp_root, 'bootloader-universe/pxegrub2/debian/12', arch)
+      FileUtils.mkdir_p(directory)
+      grub = (arch == 'aarch64') ? 'grubaa64.efi' : 'grubx64.efi'
+      shim = (arch == 'aarch64') ? 'shimaa64.efi' : 'shimx64.efi'
+      files = [grub, shim, 'linux', 'initrd.gz'].map do |name|
+        path = File.join(directory, name)
+        File.write(path, 'managed boot file')
+        Pathname.new(path)
+      end
+      symlinks = {
+        Pathname.new(File.join(directory, 'boot.efi')) => Pathname.new(File.join(directory, grub)),
+        Pathname.new(File.join(directory, 'boot-sb.efi')) => Pathname.new(File.join(directory, shim)),
+      }
+      symlinks.each { |link, target| File.symlink(target.basename.to_s, link) }
+      archive = File.join(directory, 'netboot.tar.gz')
+      File.write(archive, 'downloaded archive')
+      source_marker = "#{archive}.source"
+      File.write(source_marker, 'source digest')
+      files.concat([Pathname.new(archive), Pathname.new(source_marker)])
+      marker = File.join(directory, 'netboot.tar.gz.meta.json')
+      Proxy::TFTP.write_universe_manifest(
+        universe: {
+          targetos: 'debian', release: '12', arch: arch, foreman_id: 17,
+          directory: Pathname.new(directory), directories_to_create: []
+        },
+        files: files.to_h { |path| [path.basename.to_s, path] }, symlinks: symlinks,
+        managed_marker: Pathname.new(marker)
+      )
+      metadata = JSON.parse(File.read(marker))
+      assert_equal %w[mtime path size], metadata['files'].first.keys.sort
+      assert !metadata.key?('directory')
+    end
+    directory = File.join(@tftp_root, 'bootloader-universe/pxegrub2/debian/12/x86_64')
+    File.write(File.join(directory, 'linux'), 'administrator replacement')
+
+    response = delete '/universe_boot_files', targetos: 'debian', release: '12', foreman_id: 17
+
+    assert_equal 202, response.status
+    assert_equal '', response.body
+    wait_for_cleanup(directory)
+    assert_equal 'administrator replacement', File.read(File.join(directory, 'linux'))
+    assert !File.exist?(File.join(directory, 'netboot.tar.gz'))
+    assert !File.exist?(File.join(directory, 'netboot.tar.gz.source'))
+    arm_directory = File.join(@tftp_root, 'bootloader-universe/pxegrub2/debian/12/aarch64')
+    assert !File.exist?(File.join(arm_directory, 'netboot.tar.gz'))
+    assert !File.exist?(File.join(arm_directory, 'netboot.tar.gz.source'))
+    %w[grubx64.efi shimx64.efi initrd.gz boot.efi boot-sb.efi].each do |name|
+      assert !File.exist?(File.join(directory, name)), "#{name} should be deleted"
+    end
+    %w[grubaa64.efi shimaa64.efi linux initrd.gz boot.efi boot-sb.efi].each do |name|
+      assert !File.exist?(File.join(arm_directory, name)), "#{name} should be deleted"
+    end
+  end
+
+  def test_universe_metadata_requires_an_integer_foreman_id
+    directory = Pathname.new(Proxy::TFTP.bootloader_universe_directory(os: 'debian', release: '12', arch: 'x86_64'))
+    error = assert_raise(RuntimeError) do
+      Proxy::TFTP.prepare_universe_metadata(
+        { targetos: 'debian', release: '12', arch: 'x86_64', foreman_id: 'invalid' },
+        { archive: directory.join('netboot.tar.gz'), files: {}, symlinks: {} }
+      )
+    end
+
+    assert_equal('invalid Foreman OS ID', error.message)
+  end
+
+  def test_api_logs_invalid_universe_manifest_at_debug_level
+    directory = File.join(@tftp_root, 'bootloader-universe/pxegrub2/debian/12/x86_64')
+    FileUtils.mkdir_p(directory)
+    manifest = File.join(directory, 'boot.iso.meta.json')
+    File.write(manifest, '{')
+    logger = mock('proxy logger')
+    Proxy::TFTP.stubs(:logger).returns(logger)
+    logger.expects(:debug).with do |message, error|
+      message.include?(manifest) && error.is_a?(JSON::ParserError)
+    end
+
+    result = Proxy::TFTP.delete_managed_universe_files(manifest, directory, 'debian', '12', 'x86_64', 17)
+
+    assert_equal({ removed: 0, preserved: 0, created_directories: [] }, result)
+    assert File.exist?(manifest)
+  end
+
+  def test_api_does_not_silence_invalid_universe_manifest_structure
+    directory = File.join(@tftp_root, 'bootloader-universe/pxegrub2/debian/12/x86_64')
+    FileUtils.mkdir_p(directory)
+    manifest = File.join(directory, 'boot.iso.meta.json')
+    File.write(manifest, JSON.generate(version: 1))
+
+    error = assert_raises(KeyError) do
+      Proxy::TFTP.delete_managed_universe_files(manifest, directory, 'debian', '12', 'x86_64', 17)
+    end
+
+    assert_equal 'universe', error.key
+  end
+
+  def test_api_deletes_recorded_files_after_the_tftp_tree_is_restored
+    directory = File.join(@tftp_root, 'bootloader-universe/pxegrub2/debian/12/x86_64')
+    FileUtils.mkdir_p(directory)
+    file = Pathname.new(File.join(directory, 'linux'))
+    File.write(file, 'managed boot file')
+    marker = Pathname.new(File.join(directory, 'netboot.tar.gz.meta.json'))
+    Proxy::TFTP.write_universe_manifest(
+      universe: {
+        targetos: 'debian', release: '12', arch: 'x86_64', foreman_id: 17,
+        directory: Pathname.new(directory), directories_to_create: []
+      },
+      files: { 'linux' => file }, symlinks: {}, managed_marker: marker
+    )
+
+    restored_root = Dir.mktmpdir('restored-tftp-test-')
+    FileUtils.cp_r(File.join(@tftp_root, 'bootloader-universe'), restored_root, preserve: true)
+    restored_directory = File.join(restored_root, 'bootloader-universe/pxegrub2/debian/12/x86_64')
+    restored_file = File.join(restored_directory, 'linux')
+    assert_not_equal File.stat(directory).ino, File.stat(restored_directory).ino
+    assert_not_equal File.stat(file).ino, File.stat(restored_file).ino
+    assert_equal File.size(file), File.size(restored_file)
+    assert_equal File.mtime(file).to_i, File.mtime(restored_file).to_i
+    Proxy::TFTP::Plugin.load_test_settings(tftproot: restored_root)
+
+    response = delete '/universe_boot_files', targetos: 'debian', release: '12', foreman_id: 17
+
+    assert_equal 202, response.status
+    wait_for_cleanup(restored_directory)
+    assert !File.exist?(restored_file)
+    assert !File.exist?(File.join(restored_directory, 'netboot.tar.gz.meta.json'))
+  ensure
+    FileUtils.rm_rf(restored_root) if restored_root
+  end
+
+  def test_api_does_not_delete_files_for_a_different_operating_system_owner
+    directory = File.join(@tftp_root, 'bootloader-universe/pxegrub2/debian/12/x86_64')
+    FileUtils.mkdir_p(directory)
+    file = Pathname.new(File.join(directory, 'linux'))
+    File.write(file, 'managed boot file')
+    Proxy::TFTP.write_universe_manifest(
+      universe: {
+        targetos: 'debian', release: '12', arch: 'x86_64', foreman_id: 17,
+        directory: Pathname.new(directory), directories_to_create: []
+      },
+      files: { 'linux' => file }, symlinks: {},
+      managed_marker: Pathname.new(File.join(directory, 'netboot.tar.gz.meta.json'))
+    )
+
+    response = delete '/universe_boot_files', targetos: 'debian', release: '12', foreman_id: 18
+
+    assert_equal 202, response.status
+    assert_equal '', response.body
+    wait_for_cleanup(File.dirname(directory))
+    assert_equal 'managed boot file', File.read(file)
+  end
+
+  def test_api_accepts_a_cleanup_while_the_release_directory_is_busy
+    release_directory = File.join(@tftp_root, 'bootloader-universe/pxegrub2/debian/12')
+    FileUtils.mkdir_p(release_directory)
+
+    Proxy::TFTP::DIR_LOCK.with_write([release_directory]) do
+      response = delete '/universe_boot_files', targetos: 'debian', release: '12', foreman_id: 18
+
+      assert_equal 202, response.status
+      assert_equal '', response.body
+    end
+  end
+
+  def test_api_logs_background_cleanup_errors_to_the_proxy_log
+    release_directory = File.join(@tftp_root, 'bootloader-universe/pxegrub2/debian/12')
+    FileUtils.mkdir_p(release_directory)
+    logger = mock('proxy logger')
+    Proxy::TFTP.stubs(:logger).returns(logger)
+    Proxy::TFTP.expects(:perform_delete_universe_boot_files).
+      with('debian', '12', 18, release_directory).
+      raises(RuntimeError, 'cleanup failure')
+    logger.expects(:error).with do |message, error|
+      message.include?('Failed to remove bootloader universe files') && error.is_a?(RuntimeError)
+    end
+
+    response = delete '/universe_boot_files', targetos: 'debian', release: '12', foreman_id: 18
+
+    assert_equal 202, response.status
+    assert_equal '', response.body
+    wait_for_cleanup(release_directory)
+  end
+
   def test_legacy_pxegrub2_config_does_not_reserve_universe_files
     mac = 'aa:bb:cc:dd:ee:ff'
     directory = File.join(@tftp_root, 'bootloader-universe/pxegrub2/centos_stream/10/x86_64')
@@ -282,13 +467,39 @@ class TftpApiTest < Test::Unit::TestCase
       'bootloader-universe/pxegrub2/ubuntu/26.04/amd64/boot.iso',
       'https://example.test/ubuntu.iso',
       nil,
-      exact_destination: true
+      exact_destination: true,
+      foreman_id: 123
     ).returns(true)
     post "/fetch_and_process", JSON.generate(
       destination: 'bootloader-universe/pxegrub2/ubuntu/26.04/amd64/boot.iso',
-      source: 'https://example.test/ubuntu.iso'
+      source: 'https://example.test/ubuntu.iso',
+      foreman_id: 123
     ), 'CONTENT_TYPE' => 'application/json'
     assert last_response.ok?
+  end
+
+  def test_api_records_a_managed_direct_download_with_the_foreman_id
+    directory = 'bootloader-universe/pxegrub2/ubuntu/26.04/x86_64'
+    destination = "#{directory}/boot.iso"
+    absolute_destination = File.join(@tftp_root, destination)
+    FileUtils.mkdir_p(File.dirname(absolute_destination))
+    File.write(absolute_destination, 'ISO payload')
+    Proxy::TFTP.expects(:choose_protocol_and_fetch).with(
+      'https://example.test/ubuntu.iso', Pathname.new(absolute_destination), conditional: false
+    ).returns(true)
+
+    post '/fetch_and_process', JSON.generate(
+      destination: destination, source: 'https://example.test/ubuntu.iso', foreman_id: 123
+    ), 'CONTENT_TYPE' => 'application/json'
+
+    assert last_response.ok?, last_response.body
+    metadata = JSON.parse(File.read("#{absolute_destination}.meta.json"))
+    assert_equal(
+      { 'targetos' => 'ubuntu', 'release' => '26.04', 'arch' => 'x86_64', 'foreman_id' => 123 },
+      metadata.fetch('universe')
+    )
+    file_paths = metadata.fetch('files').map { |file| file.fetch('path') }
+    assert_equal ['boot.iso'], file_paths
   end
 
   def test_api_explains_when_a_tftp_destination_is_busy
@@ -325,5 +536,13 @@ class TftpApiTest < Test::Unit::TestCase
     result = get "/serverName"
     assert_match /servername/, result.body
     assert last_response.ok?
+  end
+
+  private
+
+  def wait_for_cleanup(directory)
+    Timeout.timeout(5) do
+      Thread.pass while Proxy::TFTP::DIR_LOCK.active?(directory)
+    end
   end
 end

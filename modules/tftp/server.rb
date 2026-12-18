@@ -14,88 +14,12 @@ module Proxy::TFTP
   # Allow large initramfs files while limiting archive expansion per member.
   MAX_EXTRACTED_FILE_SIZE = 1_073_741_824
   DIR_LOCK = DirLock.new
-  class BootFilesNotReady < RuntimeError; end
-
-  def self.ensure_no_extraction!(directory)
-    return unless DIR_LOCK.active?(directory)
-
-    raise BootFilesInProgress, "Bootloader universe files are currently being downloaded or extracted: #{directory}"
-  end
-
-  def self.bootloader_universe_directories(os:, release:, arch:)
-    parts = [os, release, arch].map(&:to_s)
-    unless parts.all? { |part| !%w[. ..].include?(part) && /\A[a-z0-9_.-]+\z/i.match?(part) }
-      raise 'Invalid bootloader universe operating system path'
-    end
-
-    ensure_tftp_root
-    [release, 'default'].uniq.map do |version|
-      tftp_path(File.join('bootloader-universe', 'pxegrub2', os, version, arch)).to_s
-    end
-  end
 
   def self.try_lock_host_config(mac)
     ensure_tftp_root
     lock_path = tftp_path(File.join('host-config', ".#{mac.tr(':', '-').downcase}.lock"), reject_final_symlink: false)
     ensure_tftp_file_path(lock_path)
     Proxy::FileLock.try_locking(lock_path)
-  end
-
-  def self.validate_universe_boot_files!(os:, release:, arch:, kernel:, initrd:)
-    parts = [os, release, arch].map(&:to_s)
-    unless parts.all? { |part| !%w[. ..].include?(part) && /\A[a-z0-9_.-]+\z/i.match?(part) }
-      raise 'Invalid bootloader universe operating system path'
-    end
-    directory = File.join('bootloader-universe', 'pxegrub2', *parts)
-    boot_files = { kernel: kernel, initrd: initrd }.transform_values do |path|
-      relative = validate_tftp_relative_path(path)
-      raise 'Boot files must belong to the selected bootloader universe directory' unless relative.dirname.to_s == directory
-      unless Pxegrub2::UNIVERSE_BOOT_FILE_NAMES.include?(relative.basename.to_s)
-        raise "Boot files must use supported bootloader filenames: #{Pxegrub2::UNIVERSE_BOOT_FILE_NAMES.join(', ')}"
-      end
-
-      tftp_path(relative)
-    end
-
-    bootfile_suffix = case arch
-                      when /i.86/ then 'ia32'
-                      when /x86[_-]64/ then 'x64'
-                      when /aarch64|aa64/ then 'aa64'
-                      else arch.to_s.downcase
-                      end
-    grub = tftp_path("#{directory}/grub#{bootfile_suffix}.efi")
-    shim = tftp_path("#{directory}/shim#{bootfile_suffix}.efi")
-    links = { 'boot.efi' => grub, 'boot-sb.efi' => shim }
-    missing_files = (boot_files.values + [grub, shim]).reject { |path| File.file?(path) }
-    invalid_links = []
-    links.each do |name, target|
-      link = tftp_path("#{directory}/#{name}", reject_final_symlink: false)
-      if File.symlink?(link)
-        invalid_links << "#{link} -> #{target}" unless File.realpath(link) == target.to_s
-      elsif File.exist?(link)
-        invalid_links << "#{link} -> #{target}"
-      else
-        missing_files << link
-      end
-    rescue Errno::ENOENT
-      invalid_links << "#{link} -> #{target}"
-    end
-    errors = []
-    unless missing_files.empty?
-      missing = if missing_files.one?
-                  missing_files.first.to_s
-                else
-                  "#{grub.dirname}/{#{missing_files.map(&:basename).join(',')}}"
-                end
-      errors << "Missing files: #{missing}"
-    end
-    errors << "Invalid symlinks: #{invalid_links.join(', ')}" unless invalid_links.empty?
-    unless errors.empty?
-      raise BootFilesNotReady, "Bootloader universe boot files are missing or invalid: #{directory}. " \
-        "#{errors.join('. ')}. Provide boot files for Operating System '#{os} #{release}'"
-    end
-
-    true
   end
 
   class Server
@@ -237,11 +161,10 @@ module Proxy::TFTP
 
     def bootloader_path(os, release, arch)
       Proxy::TFTP.ensure_tftp_root
-      [release, "default"].each do |version|
-        bootloader_path = Proxy::TFTP.tftp_path(File.join('bootloader-universe', 'pxegrub2', os, version, arch)).to_s
+      Proxy::TFTP.bootloader_universe_directories(os: os, release: release, arch: arch).each do |bootloader_path|
         Proxy::TFTP.ensure_no_extraction!(bootloader_path)
 
-        logger.debug "TFTP: Checking if bootloader universe is configured for OS '#{os}' version '#{version}' (#{arch})."
+        logger.debug "TFTP: Checking if bootloader universe is configured for OS '#{os}' in '#{bootloader_path}'."
 
         if Proxy::TFTP.tftp_directory?(bootloader_path)
           if bootloader_aliases_available?(bootloader_path)
@@ -413,7 +336,7 @@ module Proxy::TFTP
     'iso' => Proxy::TFTP::Extractor::Iso,
   }.freeze
 
-  def self.fetch_boot_file(destination, source, extract = nil, exact_destination: false)
+  def self.fetch_boot_file(destination, source, extract = nil, exact_destination: false, foreman_id: nil)
     return extract_boot_files(extract) if extract
 
     if exact_destination && destination.to_s.end_with?('/')
@@ -426,21 +349,41 @@ module Proxy::TFTP
     end
     destination = tftp_path(filename)
 
-    # Ensure that our image directory exists
-    # as the destination might contain another sub directory
-    ensure_tftp_file_path(destination)
     if exact_destination && File.directory?(destination)
       raise "TFTP destination must be a file path: #{destination}"
     end
-    track_download(source, destination, conditional: !exact_destination)
+    track_download(source, destination, conditional: !exact_destination, foreman_id: foreman_id)
   end
 
-  def self.track_download(source, destination, conditional: true)
+  def self.track_download(source, destination, conditional: true, foreman_id: nil)
+    managed_options = prepare_universe_download_options(foreman_id, destination) if foreman_id
     destinations = [destination.to_s]
+    destinations << managed_options[:managed_marker].to_s if managed_options
     DIR_LOCK.with_write(destinations) do |release, defer_release|
-      download = choose_protocol_and_fetch(source, destination, conditional: conditional, &release)
+      if managed_options
+        managed_options[:universe][:directories_to_create] = universe_directories_to_create(managed_options)
+      end
+      ensure_tftp_file_path(destination)
+      download = if managed_options
+                   choose_protocol_and_fetch(source, destination, conditional: conditional)
+                 else
+                   choose_protocol_and_fetch(source, destination, conditional: conditional, &release)
+                 end
       raise BootFilesInProgress, "TFTP file is already being downloaded: #{destination}" if download == false
 
+      if managed_options && download.respond_to?(:join)
+        worker = Thread.new do
+          write_universe_manifest(managed_options) if download.join.zero?
+        rescue StandardError => e
+          logger.error "TFTP: Failed to record managed boot file download #{destination}", e
+        ensure
+          release.call
+        end
+        defer_release.call
+        next worker
+      end
+
+      write_universe_manifest(managed_options) if managed_options && download && File.file?(destination)
       defer_release.call if download.respond_to?(:join)
       download
     end
@@ -449,7 +392,9 @@ module Proxy::TFTP
   def self.extract_boot_files(options)
     options = prepare_extract_options(options)
     paths = [options[:archive], "#{options[:archive]}.source", *options[:files].values, *options[:symlinks].keys]
+    paths << options[:managed_marker] if options[:universe]
     DIR_LOCK.with_write(paths) do |release, defer_release|
+      options[:universe][:directories_to_create] = universe_directories_to_create(options) if options[:universe]
       # Create output directories before returning, so host-config setup can
       # find the in-memory extraction state while the worker is downloading.
       options[:files].each_value { |path| ensure_tftp_file_path(path) }
@@ -497,6 +442,13 @@ module Proxy::TFTP
       files: files.each_with_object({}) { |(destination, member), result| result[archive_member_path(member)] = tftp_path(destination) },
       symlinks: symlinks.each_with_object({}) { |(link, target), result| result[tftp_path(link, reject_final_symlink: false)] = tftp_path(target) },
     }
+    extract_options[:universe] = prepare_universe_metadata(options[:universe], extract_options) if options[:universe]
+    if extract_options[:universe]
+      extract_options[:managed_files] = [extract_options[:archive], Pathname.new("#{extract_options[:archive]}.source"), *extract_options[:files].values]
+      marker = Pathname.new("#{archive}.meta.json")
+      marker_relative = marker.relative_path_from(tftp_root).to_s
+      extract_options[:managed_marker] = tftp_path(marker_relative)
+    end
     destinations = [extract_options[:archive], *extract_options[:files].values, *extract_options[:symlinks].keys]
     invalid_destination = destinations.find { |destination| File.directory?(destination) }
     raise "TFTP destination must be a file path: #{invalid_destination}" if invalid_destination
@@ -506,6 +458,7 @@ module Proxy::TFTP
 
   def self.perform_extract_boot_files(options, release)
     lock = nil
+    source_marker_written = false
     lock_path = File.join(File.dirname(options[:archive]), ".#{File.basename(options[:archive])}.extract.lock")
     begin
       ensure_tftp_file_path(options[:archive])
@@ -541,7 +494,7 @@ module Proxy::TFTP
       end
 
       ensure_tftp_file_path(options[:archive])
-      unless source_changed || old_state != file_state(options[:archive]) || files_missing?(options)
+      unless source_changed || old_state != file_state(options[:archive]) || files_missing?(options) || universe_manifest_missing_or_changed?(options)
         logger.info "TFTP: Boot archive is unchanged and all files exist; skipping extraction: #{options[:archive]}"
         return
       end
@@ -552,9 +505,12 @@ module Proxy::TFTP
       # marker must never certify that partially replaced set as bootable.
       FileUtils.rm_f(source_marker)
       options[:extractor].extract(options[:archive], options[:files], options[:symlinks])
+      source_marker_written = true
       File.write(source_marker, source_digest)
+      write_universe_manifest(options) if options[:universe]
       logger.info "TFTP: Boot archive extraction completed: #{options[:archive]}"
     rescue StandardError => e
+      FileUtils.rm_f(source_marker) if source_marker_written
       logger.error "TFTP: Boot archive extraction failed: #{options[:archive]}", e
       logger.debug e.backtrace.join("\n") if e.backtrace
     ensure
@@ -741,3 +697,5 @@ module Proxy::TFTP
     dst.end_with?('/') ? dst + src.split("/")[-1] : dst + '-' + src.split("/")[-1]
   end
 end
+
+require 'tftp/bootloader_universe'

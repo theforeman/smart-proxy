@@ -91,11 +91,12 @@ module Proxy::TFTP
       destination = request_params[:destination] || request_params['destination']
       extract = request_params[:extract] || request_params['extract']
       source = request_params[:source] || request_params['source']
+      foreman_id = request_params[:foreman_id] || request_params['foreman_id']
       log_halt(nil, "TFTP: Failed to fetch and process boot file: ") do
         if extract
           Proxy::TFTP.fetch_boot_file(nil, nil, extract)
         else
-          Proxy::TFTP.fetch_boot_file(destination, source, nil, exact_destination: true)
+          Proxy::TFTP.fetch_boot_file(destination, source, nil, exact_destination: true, foreman_id: foreman_id)
         end
       end
     end
@@ -123,6 +124,13 @@ module Proxy::TFTP
                 false
               end
       { ready: ready }.to_json
+    end
+
+    delete "/universe_boot_files" do
+      Proxy::TFTP.delete_universe_boot_files(
+        os: params[:targetos], release: params[:release], foreman_id: params[:foreman_id]
+      )
+      status 202
     end
 
     post "/:variant/create_default" do |variant|

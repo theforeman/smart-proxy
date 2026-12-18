@@ -6,6 +6,7 @@ require 'webrick'
 require 'rubygems/package'
 require 'rubygems/package/tar_writer'
 require 'zlib'
+require 'socket'
 require 'tftp/tftp_plugin'
 require 'tftp/tftp_api'
 
@@ -25,8 +26,9 @@ class TftpApiExtractionInProgressIntegrationTest < Test::Unit::TestCase
     archive = fake_archive
     download_started = Queue.new
     allow_download = Queue.new
+    port = unused_local_port
     server = WEBrick::HTTPServer.new(
-      Port: 0,
+      Port: port,
       BindAddress: '127.0.0.1',
       Logger: WEBrick::Log.new(File::NULL),
       AccessLog: []
@@ -41,7 +43,7 @@ class TftpApiExtractionInProgressIntegrationTest < Test::Unit::TestCase
       end
     end
     server_thread = Thread.new { server.start }
-    source = "http://127.0.0.1:#{server.listeners.first.addr[1]}/netboot.tar.gz"
+    source = "http://127.0.0.1:#{port}/netboot.tar.gz"
     extract_payload = {
       source: source,
       destination: "#{universe_path}/netboot.tar.gz",
@@ -56,6 +58,7 @@ class TftpApiExtractionInProgressIntegrationTest < Test::Unit::TestCase
         "#{universe_path}/boot.efi" => "#{universe_path}/grubx64.efi",
         "#{universe_path}/boot-sb.efi" => "#{universe_path}/shimx64.efi",
       },
+      universe: { targetos: 'debian', release: '12', arch: 'x86_64', foreman_id: 123 },
     }
     extract_response = api_request.post(
       '/fetch_and_process',
@@ -106,6 +109,27 @@ class TftpApiExtractionInProgressIntegrationTest < Test::Unit::TestCase
     Timeout.timeout(10) do
       Thread.pass while Proxy::TFTP::DIR_LOCK.active?(universe_dir)
     end
+    metadata_path = File.join(universe_dir, 'netboot.tar.gz.meta.json')
+    metadata = JSON.parse(File.read(metadata_path))
+    assert_equal(
+      %w[grubx64.efi initrd.gz linux netboot.tar.gz netboot.tar.gz.source shimx64.efi],
+      metadata['files'].map { |file| file['path'] }.sort
+    )
+    offender = File.join(universe_dir, 'operator-owned.txt')
+    File.write(offender, 'must survive OS deletion')
+
+    deletion = api_request.delete('/universe_boot_files?targetos=debian&release=12&foreman_id=123')
+    assert_equal 202, deletion.status, deletion.body
+    assert_equal '', deletion.body
+    Timeout.timeout(10) do
+      Thread.pass while Proxy::TFTP::DIR_LOCK.active?(universe_dir)
+    end
+    assert !File.exist?(File.join(universe_dir, 'netboot.tar.gz'))
+    assert !File.exist?(File.join(universe_dir, 'netboot.tar.gz.source'))
+    assert_equal 'must survive OS deletion', File.read(offender)
+    assert !File.exist?(metadata_path)
+    assert !File.exist?(File.join(universe_dir, 'grubx64.efi'))
+    assert !File.exist?(File.join(universe_dir, 'boot.efi'))
   ensure
     allow_download << true if allow_download
     if universe_dir
@@ -126,7 +150,7 @@ class TftpApiExtractionInProgressIntegrationTest < Test::Unit::TestCase
     tftp_root = Dir.mktmpdir('tftp-direct-download-')
     universe_path = 'bootloader-universe/pxegrub2/debian/12/x86_64'
     universe_dir = File.join(tftp_root, universe_path)
-    destination = "#{universe_path}/netboot.tar.gz"
+    destination = "#{universe_path}/boot.iso"
     Proxy::TFTP::Plugin.load_test_settings(
       tftproot: tftp_root,
       tftp_connect_timeout: 5,
@@ -139,13 +163,14 @@ class TftpApiExtractionInProgressIntegrationTest < Test::Unit::TestCase
     allow_preflight = Queue.new
     download_started = Queue.new
     allow_download = Queue.new
+    port = unused_local_port
     server = WEBrick::HTTPServer.new(
-      Port: 0,
+      Port: port,
       BindAddress: '127.0.0.1',
       Logger: WEBrick::Log.new(File::NULL),
       AccessLog: []
     )
-    server.mount_proc('/netboot.tar.gz') do |request, response|
+    server.mount_proc('/boot.iso') do |request, response|
       if request.request_method == 'HEAD'
         preflight_started << true
         allow_preflight.pop
@@ -157,7 +182,7 @@ class TftpApiExtractionInProgressIntegrationTest < Test::Unit::TestCase
       end
     end
     server_thread = Thread.new { server.start }
-    source = "http://127.0.0.1:#{server.listeners.first.addr[1]}/netboot.tar.gz"
+    source = "http://127.0.0.1:#{port}/boot.iso"
     stub_request(:head, source).to_return do
       preflight_started << true
       allow_preflight.pop
@@ -167,7 +192,10 @@ class TftpApiExtractionInProgressIntegrationTest < Test::Unit::TestCase
     response = Timeout.timeout(1) do
       api_request.post(
         '/fetch_and_process',
-        input: JSON.generate(destination: destination, source: source),
+        input: JSON.generate(
+          destination: destination, source: source,
+          foreman_id: 123
+        ),
         'CONTENT_TYPE' => 'application/json'
       )
     end
@@ -177,7 +205,10 @@ class TftpApiExtractionInProgressIntegrationTest < Test::Unit::TestCase
     duplicate_download_response = Timeout.timeout(1) do
       api_request.post(
         '/fetch_and_process',
-        input: JSON.generate(destination: destination, source: source),
+        input: JSON.generate(
+          destination: destination, source: source,
+          foreman_id: 123
+        ),
         'CONTENT_TYPE' => 'application/json'
       )
     end
@@ -199,7 +230,22 @@ class TftpApiExtractionInProgressIntegrationTest < Test::Unit::TestCase
     Timeout.timeout(10) do
       Thread.pass while Proxy::TFTP::DIR_LOCK.active?(universe_dir)
     end
-    assert_equal 'archive payload', File.read(File.join(tftp_root, destination))
+    manifest = "#{destination}.meta.json"
+    assert File.file?(File.join(tftp_root, destination))
+    assert File.file?(File.join(tftp_root, manifest))
+    assert_equal(
+      { 'targetos' => 'debian', 'release' => '12', 'arch' => 'x86_64', 'foreman_id' => 123 },
+      JSON.parse(File.read(File.join(tftp_root, manifest))).fetch('universe')
+    )
+
+    deletion = api_request.delete('/universe_boot_files?targetos=debian&release=12&foreman_id=123')
+    assert_equal 202, deletion.status, deletion.body
+    assert_equal '', deletion.body
+    Timeout.timeout(10) do
+      Thread.pass while Proxy::TFTP::DIR_LOCK.active?(universe_dir)
+    end
+    assert !File.exist?(File.join(tftp_root, destination))
+    assert !File.exist?(File.join(tftp_root, manifest))
   ensure
     allow_preflight << true if allow_preflight
     allow_download << true if allow_download
@@ -221,6 +267,10 @@ class TftpApiExtractionInProgressIntegrationTest < Test::Unit::TestCase
 
   def api_request
     Rack::MockRequest.new(Proxy::TFTP::Api.new)
+  end
+
+  def unused_local_port
+    TCPServer.open('127.0.0.1', 0) { |socket| socket.addr[1] }
   end
 
   def fake_archive
