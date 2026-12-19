@@ -41,6 +41,17 @@ class RegistrationHttpConfigTest < Test::Unit::TestCase
     assert_match('template', last_response.body)
   end
 
+  def test_register_callback_url_keeps_proxy_base
+    stub_request(:get, %r{#{@foreman_url}/register}).to_return(body: 'template')
+
+    get '/register', {}, { 'REQUEST_URI' => 'https://proxy.example.com:8443/register' }
+
+    assert_requested(:get, %r{#{@foreman_url}/register}) do |request|
+      query = Rack::Utils.parse_query(URI(request.uri).query)
+      query['url'] == 'https://proxy.example.com:8443'
+    end
+  end
+
   def test_api_register_callback_url_omits_api_prefix
     stub_request(:get, %r{#{@foreman_url}/api/register}).to_return(body: 'template')
 

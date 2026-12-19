@@ -41,15 +41,19 @@ module Proxy::Registration
       params
     end
 
-    # Forward the path the client used. Generated commands stay on /register.
+    # Rack map sets script_name to the path the client called.
+    # Generated commands stay on /register; /api/register is forwarded as itself.
     def foreman_register_path(request)
-      path = "#{request.env['SCRIPT_NAME']}#{request.env['PATH_INFO']}#{request.env['REQUEST_URI']}"
-      path.include?('/api/register') ? '/api/register' : '/register'
+      return '/api/register' if request.script_name == '/api/register'
+
+      '/register'
     end
 
+    # Drop the registration path from the proxy URL. Matching only /register
+    # would leave the /api prefix behind.
     def register_url(request)
       Proxy::Registration::Plugin.settings.registration_url ||
-        request.env['REQUEST_URI']&.split(%r{/(?:api/)?register})&.first
+        request.env['REQUEST_URI']&.sub(%r{/(?:api/)?register(?:/|\?.*)?\z}, '')
     end
 
     def headers(request)
