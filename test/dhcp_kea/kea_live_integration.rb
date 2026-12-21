@@ -8,7 +8,7 @@ require 'dhcp_common/free_ips'
 require 'dhcp_kea/kea_api_client'
 require 'dhcp_kea/dhcp_kea_main'
 
-class DhcpKeaLiveIntegrationTest < Test::Unit::TestCase
+class DhcpKeaLiveIntegrationTest < Minitest::Test
   SUBNET = '192.168.122.0'.freeze
 
   def self.kea_client(timeout: 5)
@@ -71,11 +71,11 @@ class DhcpKeaLiveIntegrationTest < Test::Unit::TestCase
   def test_discovers_subnet_and_pool
     subnet = @provider.find_subnet(SUBNET)
 
-    assert_not_nil subnet
+    refute_nil subnet
     assert_equal '255.255.255.0', subnet.netmask
     assert_equal pool_bounds.map { |address| ipv4(address) },
                  subnet.options[:range]
-    assert_include @provider.subnets.map(&:network), SUBNET
+    assert_includes @provider.subnets.map(&:network), SUBNET
   end
 
   def test_reservation_create_lookup_and_delete
@@ -93,13 +93,13 @@ class DhcpKeaLiveIntegrationTest < Test::Unit::TestCase
     assert_equal ip, record.ip
 
     reservation = @client.reservation_by_ip(@subnet_id, ip)
-    assert_not_nil reservation
+    refute_nil reservation
     assert_equal ip, reservation['ip-address']
     assert_equal @mac, reservation['hw-address']
     assert_equal hostname, reservation['hostname']
 
     found = @provider.find_record_by_mac(SUBNET, @mac)
-    assert_not_nil found
+    refute_nil found
     assert_equal ip, found.ip
 
     @provider.del_record(found)
@@ -121,7 +121,7 @@ class DhcpKeaLiveIntegrationTest < Test::Unit::TestCase
     @created_reservations << @mac
 
     reservation = @client.reservation_by_ip(@subnet_id, reserved_ip)
-    assert_not_nil reservation
+    refute_nil reservation
     assert_equal reserved_ip, reservation['ip-address']
 
     assert_nil @provider.unused_ip(SUBNET, nil, reserved_ip, reserved_ip)
@@ -143,7 +143,7 @@ class DhcpKeaLiveIntegrationTest < Test::Unit::TestCase
     @created_leases << ip
 
     lease = @client.lease_by_ip(ip)
-    assert_not_nil lease
+    refute_nil lease
     assert_equal @mac, lease['hw-address']
 
     record = @provider.find_records_by_ip(SUBNET, ip).first

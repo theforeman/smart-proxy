@@ -5,7 +5,7 @@ require 'dhcp_common/free_ips'
 require 'dhcp_kea/kea_api_client'
 require 'dhcp_kea/dhcp_kea_main'
 
-class DhcpKeaProductionDIWiringsTest < Test::Unit::TestCase
+class DhcpKeaProductionDIWiringsTest < Minitest::Test
   def setup
     @container = ::Proxy::DependencyInjection::Container.new
     Proxy::DHCP::Kea::Plugin.di_wirings.load_dependency_injection_wirings(@container,

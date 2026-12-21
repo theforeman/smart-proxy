@@ -17,7 +17,7 @@ class TestPlugin3 < ::Proxy::Plugin
   plugin :test3, "0.0.1"
 end
 
-class RootApiTest < Test::Unit::TestCase
+class RootApiTest < Minitest::Test
   include Rack::Test::Methods
 
   def app
@@ -34,7 +34,7 @@ class RootApiTest < Test::Unit::TestCase
   end
 
   def test_features_rejects_unpermitted_host
-    omit 'This Sinatra version has no host authorization' unless ::Sinatra::Base.respond_to?(:setup_host_authorization, true)
+    skip 'This Sinatra version has no host authorization' unless ::Sinatra::Base.respond_to?(:setup_host_authorization, true)
 
     ::Proxy::RootApi.stubs(:host_authorization).returns(permitted_hosts: ['proxy.example.com'])
     get '/features', {}, 'HTTP_HOST' => 'proxy.example.com'

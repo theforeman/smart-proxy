@@ -4,7 +4,7 @@ require 'tftp/server'
 require 'rubygems/package'
 require 'rubygems/package/tar_writer'
 require 'zlib'
-class TftpFailedExtractionTest < Test::Unit::TestCase
+class TftpFailedExtractionTest < Minitest::Test
   def test_failed_refresh_from_another_source_removes_source_marker
     check_failed_refresh('https://source-b.test/netboot.tar.gz')
   end

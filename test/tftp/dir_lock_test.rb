@@ -1,7 +1,7 @@
 require 'test_helper'
 require 'tftp/server'
 
-class TftpDirLockTest < Test::Unit::TestCase
+class TftpDirLockTest < Minitest::Test
   def setup
     @dir_lock = Proxy::TFTP::DirLock.new
   end
@@ -36,7 +36,7 @@ class TftpDirLockTest < Test::Unit::TestCase
       end
     end
 
-    assert_nothing_raised { @dir_lock.with_write(["#{directory}/linux"]) {} }
+    @dir_lock.with_write(["#{directory}/linux"]) {}
   end
 
   def test_allows_different_legacy_files_in_the_same_directory
@@ -44,7 +44,7 @@ class TftpDirLockTest < Test::Unit::TestCase
     second = '/tftp/boot/initrd'
 
     @dir_lock.with_write([first]) do
-      assert_nothing_raised { @dir_lock.with_write([second]) {} }
+      @dir_lock.with_write([second]) {}
     end
   end
 
