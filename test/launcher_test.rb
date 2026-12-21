@@ -1,10 +1,23 @@
 require 'test_helper'
 require 'launcher'
 require 'tempfile'
+require 'tls_test_helper'
 
 class LauncherTest < Test::Unit::TestCase
   def setup
     @launcher = Proxy::Launcher.new
+  end
+
+  def test_https_is_disabled_without_server_certificate
+    settings = Proxy::Settings::Global.new(
+      ssl_private_key: 'server.key',
+      ssl_certificate: nil,
+      ssl_ca_file: 'ca.pem'
+    )
+    launcher = Proxy::Launcher.new(settings)
+    launcher.logger.expects(:warn).with('Missing SSL setup, https is disabled.')
+
+    assert_nil launcher.https_app(8443, [])
   end
 
   def test_install_webrick_callback
@@ -365,12 +378,14 @@ class LauncherSslCipherTest < Test::Unit::TestCase
 end
 
 class LauncherSslCertificateTest < Test::Unit::TestCase
+  include TLSCertificateFixtures
+
   def setup
     @launcher = Proxy::Launcher.new
     @launcher.logger
-    @root = generate_ca('Test Root CA', 1)
-    @intermediate = generate_ca('Test Intermediate CA', 2, @root)
-    @leaf = generate_leaf('localhost', 3, @intermediate)
+    @root = generate_tls_certificate('Test Root CA', serial: 1, certificate_authority: true)
+    @intermediate = generate_tls_certificate('Test Intermediate CA', serial: 2, certificate_authority: true, issuer: @root)
+    @leaf = generate_tls_certificate('localhost', serial: 3, issuer: @intermediate, subject_alt_name: 'DNS:localhost')
   end
 
   def test_load_ssl_certificates_single_cert
@@ -621,46 +636,5 @@ class LauncherSslCertificateTest < Test::Unit::TestCase
         assert_equal [@leaf[0].to_der, @intermediate[0].to_der], certs.map(&:to_der), trailer.inspect
       end
     end
-  end
-
-  def generate_ca(cname, serial, issuer = nil)
-    key = OpenSSL::PKey::RSA.new(2048)
-    cert = OpenSSL::X509::Certificate.new
-    cert.version = 2
-    cert.serial = serial
-    cert.subject = OpenSSL::X509::Name.parse("/CN=#{cname}")
-    cert.issuer = issuer ? issuer[0].subject : cert.subject
-    cert.public_key = key.public_key
-    cert.not_before = Time.now - 60
-    cert.not_after = Time.now + 3600
-    ef = OpenSSL::X509::ExtensionFactory.new
-    ef.subject_certificate = cert
-    ef.issuer_certificate = issuer ? issuer[0] : cert
-    cert.add_extension(ef.create_extension('basicConstraints', 'CA:TRUE', true))
-    cert.add_extension(ef.create_extension('keyUsage', 'keyCertSign,cRLSign', true))
-    cert.add_extension(ef.create_extension('subjectKeyIdentifier', 'hash'))
-    cert.sign(issuer ? issuer[1] : key, OpenSSL::Digest.new('SHA256'))
-    [cert, key]
-  end
-
-  def generate_leaf(cname, serial, issuer)
-    key = OpenSSL::PKey::RSA.new(2048)
-    cert = OpenSSL::X509::Certificate.new
-    cert.version = 2
-    cert.serial = serial
-    cert.subject = OpenSSL::X509::Name.parse("/CN=#{cname}")
-    cert.issuer = issuer[0].subject
-    cert.public_key = key.public_key
-    cert.not_before = Time.now - 60
-    cert.not_after = Time.now + 3600
-    ef = OpenSSL::X509::ExtensionFactory.new
-    ef.subject_certificate = cert
-    ef.issuer_certificate = issuer[0]
-    cert.add_extension(ef.create_extension('basicConstraints', 'CA:FALSE', true))
-    cert.add_extension(ef.create_extension('keyUsage', 'digitalSignature,keyEncipherment', true))
-    cert.add_extension(ef.create_extension('subjectKeyIdentifier', 'hash'))
-    cert.add_extension(ef.create_extension('subjectAltName', "DNS:#{cname}"))
-    cert.sign(issuer[1], OpenSSL::Digest.new('SHA256'))
-    [cert, key]
   end
 end
