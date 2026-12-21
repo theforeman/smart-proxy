@@ -2,7 +2,7 @@ require 'test_helper'
 require 'launcher'
 require 'tempfile'
 
-class LauncherTest < Test::Unit::TestCase
+class LauncherTest < Minitest::Test
   def setup
     @launcher = Proxy::Launcher.new
   end
@@ -24,7 +24,7 @@ class LauncherTest < Test::Unit::TestCase
   end
 end
 
-class LauncherSslPrivateKeyTest < Test::Unit::TestCase
+class LauncherSslPrivateKeyTest < Minitest::Test
   def setup
     @launcher = Proxy::Launcher.new
   end
@@ -64,9 +64,9 @@ class LauncherSslPrivateKeyTest < Test::Unit::TestCase
     end
 
     assert_same raised_error, logged_error
-    assert_include logged_message, "Unable to load private SSL key from #{path}"
-    assert_include logged_message, raised_error.message
-    assert_include logged_message, 'Check that the key is valid and its algorithm is supported by this Ruby/OpenSSL build'
+    assert_includes logged_message, "Unable to load private SSL key from #{path}"
+    assert_includes logged_message, raised_error.message
+    assert_includes logged_message, 'Check that the key is valid and its algorithm is supported by this Ruby/OpenSSL build'
   end
 
   def test_loads_valid_private_key
@@ -104,9 +104,9 @@ class LauncherSslPrivateKeyTest < Test::Unit::TestCase
     end
 
     assert_same raised_error, logged_error
-    assert_include logged_message, "Unable to load private SSL key from #{path}"
-    assert_include logged_message, raised_error.message
-    assert_include logged_message, 'Check that the key is valid and its algorithm is supported by this Ruby/OpenSSL build'
+    assert_includes logged_message, "Unable to load private SSL key from #{path}"
+    assert_includes logged_message, raised_error.message
+    assert_includes logged_message, 'Check that the key is valid and its algorithm is supported by this Ruby/OpenSSL build'
   end
 
   def test_reports_unreadable_private_key
@@ -128,7 +128,7 @@ class LauncherSslPrivateKeyTest < Test::Unit::TestCase
   end
 end
 
-class LauncherHostAuthorizationTest < Test::Unit::TestCase
+class LauncherHostAuthorizationTest < Minitest::Test
   def test_warns_when_permitted_hosts_are_not_enforced
     settings = Proxy::Settings::Global.new(permitted_hosts: ['proxy.example.com'])
     launcher = Proxy::Launcher.new(settings)
@@ -156,7 +156,7 @@ class LauncherHostAuthorizationTest < Test::Unit::TestCase
   end
 end
 
-class LauncherTlsCiphersTest < Test::Unit::TestCase
+class LauncherTlsCiphersTest < Minitest::Test
   def setup
     @launcher = Proxy::Launcher.new
   end
@@ -221,9 +221,9 @@ class LauncherTlsCiphersTest < Test::Unit::TestCase
 
   def test_validate_tls_ciphers_does_not_raise_when_min_version_tls13_and_tls_ciphers_unset
     launcher = launcher_with(tls_min_version: '1.3')
-    File.stubs(:exist?).with(CRYPTO_POLICIES_CONFIG).returns(false)
     launcher.logger.stubs(:debug)
-    assert_nothing_raised { launcher.validate_tls_ciphers!(launcher.resolve_tls_ciphers) }
+    File.stubs(:exist?).with(CRYPTO_POLICIES_CONFIG).returns(false)
+    launcher.validate_tls_ciphers!(launcher.resolve_tls_ciphers)
   end
 
   def test_validate_tls_ciphers_warns_when_ciphersuites_method_absent_and_tls_ciphers_set
@@ -245,7 +245,7 @@ class LauncherTlsCiphersTest < Test::Unit::TestCase
   end
 end
 
-class LauncherTlsMinVersionTest < Test::Unit::TestCase
+class LauncherTlsMinVersionTest < Minitest::Test
   def test_resolve_tls_min_version_raises_on_invalid_version
     settings = Proxy::Settings::Global.new(tls_min_version: '1.4')
     launcher = Proxy::Launcher.new(settings)
@@ -268,7 +268,7 @@ class LauncherTlsMinVersionTest < Test::Unit::TestCase
   end
 end
 
-class LauncherWebrickSslTest < Test::Unit::TestCase
+class LauncherWebrickSslTest < Minitest::Test
   def setup
     cert, key = WEBrick::Utils.create_self_signed_cert(2048, [['CN', 'test']], 'test')
     @ssl_app = {
@@ -324,15 +324,15 @@ class LauncherWebrickSslTest < Test::Unit::TestCase
       launcher.webrick_server(@ssl_app, [], 0)
     end
 
-    assert_include logged_message, 'Unable to configure HTTPS'
-    assert_include logged_message, settings.ssl_certificate
-    assert_include logged_message, settings.ssl_private_key
-    assert_include logged_message, raised_error.message
-    assert_include logged_message, 'tls_ciphers: nil, tls_ciphersuites: nil'
+    assert_includes logged_message, 'Unable to configure HTTPS'
+    assert_includes logged_message, settings.ssl_certificate
+    assert_includes logged_message, settings.ssl_private_key
+    assert_includes logged_message, raised_error.message
+    assert_includes logged_message, 'tls_ciphers: nil, tls_ciphersuites: nil'
   end
 end
 
-class LauncherSslCipherTest < Test::Unit::TestCase
+class LauncherSslCipherTest < Minitest::Test
   SSL_FIXTURES = File.expand_path(File.join(__dir__, 'fixtures', 'ssl')).freeze
 
   def launcher_with_cipher(cipher)
@@ -358,13 +358,13 @@ class LauncherSslCipherTest < Test::Unit::TestCase
       launcher.webrick_server(app, ['localhost'], 0)
     end
 
-    assert_include logged_message, 'Unable to configure HTTPS'
-    assert_include logged_message, 'NOT_A_VALID_CIPHER_STRING!!!'
-    assert_include logged_message, raised_error.message
+    assert_includes logged_message, 'Unable to configure HTTPS'
+    assert_includes logged_message, 'NOT_A_VALID_CIPHER_STRING!!!'
+    assert_includes logged_message, raised_error.message
   end
 end
 
-class LauncherSslCertificateTest < Test::Unit::TestCase
+class LauncherSslCertificateTest < Minitest::Test
   def setup
     @launcher = Proxy::Launcher.new
     @launcher.logger
@@ -546,9 +546,9 @@ class LauncherSslCertificateTest < Test::Unit::TestCase
       end
 
       assert_same raised_error, logged_error
-      assert_include logged_message, "Unable to load SSL certificate from #{f.path}"
-      assert_include logged_message, raised_error.message
-      assert_include logged_message, 'Check that the certificate is valid and its algorithm is supported by this Ruby/OpenSSL build'
+      assert_includes logged_message, "Unable to load SSL certificate from #{f.path}"
+      assert_includes logged_message, raised_error.message
+      assert_includes logged_message, 'Check that the certificate is valid and its algorithm is supported by this Ruby/OpenSSL build'
     end
   end
 

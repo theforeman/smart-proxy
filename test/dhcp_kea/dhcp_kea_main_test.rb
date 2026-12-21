@@ -5,7 +5,7 @@ require 'dhcp_common/free_ips'
 require 'dhcp_kea/kea_api_client'
 require 'dhcp_kea/dhcp_kea_main'
 
-class DhcpKeaProviderTest < Test::Unit::TestCase
+class DhcpKeaProviderTest < Minitest::Test
   SUBNETS = [
     {'id' => 1, 'subnet' => '192.168.1.0/24',
      'pools' => [{'pool' => '192.168.1.100 - 192.168.1.200'}],
@@ -43,7 +43,7 @@ class DhcpKeaProviderTest < Test::Unit::TestCase
   end
 
   def test_kea_subnet_id_not_exposed_in_options
-    assert_not_include @provider.find_subnet('192.168.1.0').options.keys, :kea_subnet_id
+    refute_includes @provider.find_subnet('192.168.1.0').options.keys, :kea_subnet_id
   end
 
   def test_subnets_loaded_once_per_provider
@@ -127,8 +127,11 @@ class DhcpKeaProviderTest < Test::Unit::TestCase
   def test_add_record
     @client.stubs(:reservation_by_ip).returns(nil)
     @client.stubs(:reservation_by_mac).returns(nil)
-    @client.expects(:add_reservation).with('subnet-id' => 1, 'ip-address' => '192.168.1.10', 'hw-address' => 'aa:bb:cc:dd:ee:01',
-                                           'hostname' => 'host1.example.com', 'next-server' => '192.168.1.5', 'boot-file-name' => 'pxelinux.0')
+    reservation = {
+      'subnet-id' => 1, 'ip-address' => '192.168.1.10', 'hw-address' => 'aa:bb:cc:dd:ee:01',
+      'hostname' => 'host1.example.com', 'next-server' => '192.168.1.5', 'boot-file-name' => 'pxelinux.0'
+    }
+    @client.expects(:add_reservation).with(reservation)
 
     record = @provider.add_record('hostname' => 'host1.example.com', 'ip' => '192.168.1.10', 'mac' => 'AA:BB:CC:DD:EE:01',
                                   'network' => '192.168.1.0', 'nextServer' => '192.168.1.5', 'filename' => 'pxelinux.0')

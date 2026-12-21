@@ -1,9 +1,9 @@
 require 'test_helper'
 require 'dhcp_common/dhcp_common'
 require 'dhcp_kea/kea_api_client'
-require 'webmock/test_unit'
+require 'webmock/minitest'
 
-class KeaApiClientTest < ::Test::Unit::TestCase
+class KeaApiClientTest < Minitest::Test
   URL = 'http://kea.example.com:8000/'.freeze
 
   def setup

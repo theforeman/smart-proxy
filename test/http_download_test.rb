@@ -1,7 +1,7 @@
 require 'test_helper'
 require 'tmpdir'
 
-class HttpDownloadsTest < Test::Unit::TestCase
+class HttpDownloadsTest < Minitest::Test
   def setup
     @timeout = Proxy::HttpDownload::DEFAULT_CONNECT_TIMEOUT
     Proxy::HttpDownload.any_instance.stubs(:which).returns('/usr/bin/curl')
@@ -28,7 +28,7 @@ class HttpDownloadsTest < Test::Unit::TestCase
 
   def test_unconditional_call_does_not_compare_destination_timestamp
     command = Proxy::HttpDownload.new('src', 'dst', conditional: false).command
-    assert_not_include command, '--time-cond'
+    refute_includes command, '--time-cond'
   end
 
   def test_regular_call_with_ssl_verify
@@ -117,7 +117,7 @@ class HttpDownloadsTest < Test::Unit::TestCase
   end
 end
 
-class HttpDownloadsIntegrationTest < Test::Unit::TestCase
+class HttpDownloadsIntegrationTest < Minitest::Test
   def setup
     @server = WEBrick::HTTPServer.new(Port: 0)
     @server.mount_proc '/200' do |req, res|
