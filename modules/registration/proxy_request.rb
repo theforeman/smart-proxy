@@ -58,16 +58,13 @@ module Proxy::Registration
       return unless request_uri
 
       uri = URI.parse(request_uri)
-      path = uri.path.to_s
-      path = path.chomp('/') while path.end_with?('/') && path != '/'
+      path = uri.path.to_s.delete_suffix('/')
+      return unless path.end_with?(foreman_register_path)
 
-      endpoint = foreman_register_path
-      return unless path.end_with?(endpoint)
-
-      uri.path = path[0...-endpoint.length]
+      uri.path = path.delete_suffix(foreman_register_path)
       uri.query = nil
       uri.fragment = nil
-      uri.to_s.chomp('/')
+      uri.to_s.delete_suffix('/')
     end
 
     def headers(request)
