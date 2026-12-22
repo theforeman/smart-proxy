@@ -2,6 +2,7 @@ require 'rake'
 require 'rake/testtask'
 require 'fileutils'
 require 'tmpdir'
+require 'English'
 require File.join(__dir__, 'extra/migrate_settings')
 
 load 'tasks/jenkins.rake'
@@ -21,8 +22,8 @@ Rake::TestTask.new(:test) do |t|
   t.ruby_opts = ["-W1"]
 end
 
-desc 'Run Kea integration tests against a running Kea server.'
-Rake::TestTask.new('test:kea_integration') do |t|
+desc 'Run Kea integration tests in the Kea test container.'
+Rake::TestTask.new('test:kea_integration:run') do |t|
   t.libs << '.'
   t.libs << 'lib'
   t.libs << 'test'
@@ -30,6 +31,60 @@ Rake::TestTask.new('test:kea_integration') do |t|
   t.test_files = FileList['test/dhcp_kea/kea_live_integration.rb']
   t.options = '--verbose'
   t.ruby_opts = ['-W1']
+end
+
+desc 'Run Redfish BMC API integration tests against Sushy Tools.'
+Rake::TestTask.new('test:redfish_integration:run') do |t|
+  t.libs << '.'
+  t.libs << 'lib'
+  t.libs << 'test'
+  t.libs << 'modules'
+  t.test_files = FileList['test/bmc/redfish_live_integration.rb']
+  t.options = '--verbose'
+  t.ruby_opts = ['-W1']
+end
+
+def run_integration_with_container(service, container, test_task)
+  start_script = File.join(__dir__, 'test', 'integration', service, 'start.sh')
+  stop_script = File.join(__dir__, 'test', 'integration', service, 'stop.sh')
+  started = false
+
+  begin
+    sh start_script
+    started = true
+    Rake::Task[test_task].invoke
+  rescue StandardError
+    begin
+      sh 'podman', 'logs', container
+    rescue StandardError
+      # The start script may already have removed a container that failed to start.
+    end
+    raise
+  ensure
+    if started
+      original_error = $ERROR_INFO
+      begin
+        sh stop_script
+      rescue StandardError => e
+        raise unless original_error
+
+        warn "Could not stop #{container}: #{e.message}"
+      end
+    end
+  end
+end
+
+desc 'Start Kea, run its integration tests, and stop the test container.'
+task 'test:kea_integration' do
+  container = ENV.fetch('KEA_TEST_CONTAINER', 'smart-proxy-kea-test')
+  run_integration_with_container('kea', container, 'test:kea_integration:run')
+end
+
+# Runs share the default config directory, container name, and host port; do not run concurrently.
+desc 'Start Sushy Tools, run Redfish BMC integration tests, and stop it.'
+task 'test:redfish_integration' do
+  container = ENV.fetch('REDFISH_SUSHY_TEST_CONTAINER', 'smart-proxy-redfish-sushy-test')
+  run_integration_with_container('redfish', container, 'test:redfish_integration:run')
 end
 
 begin
