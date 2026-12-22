@@ -44,7 +44,10 @@ jobs:
 
   tests:
     name: "Test - Ruby ${{ matrix.ruby }}"
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.ruby == '3.4' && 'ubuntu-26.04' || 'ubuntu-24.04' }}
+    env:
+      # Run the full suite, including RSA, and require ML-DSA in Ruby 3.4.
+      SMART_PROXY_REQUIRE_ML_DSA: ${{ matrix.ruby == '3.4' && '1' || '0' }}
     needs:
       - setup_matrix
       - rubocop
@@ -61,6 +64,9 @@ jobs:
         with:
           ruby-version: ${{ matrix.ruby }}
           bundler-cache: true
+      - name: Show Ruby OpenSSL version
+        if: matrix.ruby == '3.4'
+        run: bundle exec ruby -ropenssl -e 'puts RUBY_DESCRIPTION; puts OpenSSL::VERSION; puts OpenSSL::OPENSSL_LIBRARY_VERSION'
       - name: Archive Gemfile.lock
         uses: actions/upload-artifact@v7
         with:
