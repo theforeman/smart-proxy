@@ -5,5 +5,5 @@ map '/register' do
 end
 
 map '/api/register' do
-  run Proxy::Registration::Api
+  run Proxy::Registration::VersionedApi
 end

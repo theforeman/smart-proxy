@@ -11,7 +11,7 @@ class RegistrationHttpConfigTest < Test::Unit::TestCase
       end
 
       map '/api/register' do
-        run Proxy::Registration::Api
+        run Proxy::Registration::VersionedApi
       end
     end
   end
@@ -25,7 +25,18 @@ class RegistrationHttpConfigTest < Test::Unit::TestCase
     Proxy::Registration::Plugin.load_test_settings
   end
 
-  def test_register_forwards_to_foreman_register
+  def assert_forwarded_callback_url(foreman_path, request_uri, expected_url)
+    stub_request(:get, /#{@foreman_url}#{foreman_path}/).to_return(body: 'template')
+
+    get foreman_path, {}, { 'REQUEST_URI' => request_uri }
+
+    assert_requested(:get, /#{@foreman_url}#{foreman_path}/) do |request|
+      query = Rack::Utils.parse_query(URI(request.uri).query)
+      query['url'] == expected_url
+    end
+  end
+
+  def test_register_get_forwards_to_foreman_register
     stub_request(:get, "#{@foreman_url}/register").to_return(body: 'template')
 
     get '/register'
@@ -33,7 +44,15 @@ class RegistrationHttpConfigTest < Test::Unit::TestCase
     assert_match('template', last_response.body)
   end
 
-  def test_api_register_forwards_to_foreman_api_register
+  def test_register_post_forwards_to_foreman_register
+    stub_request(:post, "#{@foreman_url}/register").to_return(body: 'template')
+
+    post '/register'
+    assert last_response.ok?
+    assert_match('template', last_response.body)
+  end
+
+  def test_api_register_get_forwards_to_foreman_api_register
     stub_request(:get, "#{@foreman_url}/api/register").to_return(body: 'template')
 
     get '/api/register'
@@ -41,25 +60,59 @@ class RegistrationHttpConfigTest < Test::Unit::TestCase
     assert_match('template', last_response.body)
   end
 
+  def test_api_register_post_forwards_to_foreman_api_register
+    stub_request(:post, "#{@foreman_url}/api/register").to_return(body: 'template')
+
+    post '/api/register'
+    assert last_response.ok?
+    assert_match('template', last_response.body)
+  end
+
   def test_register_callback_url_keeps_proxy_base
-    stub_request(:get, %r{#{@foreman_url}/register}).to_return(body: 'template')
+    assert_forwarded_callback_url(
+      '/register',
+      'https://proxy.example.com:8443/register',
+      'https://proxy.example.com:8443'
+    )
+  end
 
-    get '/register', {}, { 'REQUEST_URI' => 'https://proxy.example.com:8443/register' }
+  def test_register_callback_url_with_trailing_slash
+    assert_forwarded_callback_url(
+      '/register',
+      'https://proxy.example.com:8443/register/',
+      'https://proxy.example.com:8443'
+    )
+  end
 
-    assert_requested(:get, %r{#{@foreman_url}/register}) do |request|
-      query = Rack::Utils.parse_query(URI(request.uri).query)
-      query['url'] == 'https://proxy.example.com:8443'
-    end
+  def test_register_callback_url_with_query_string
+    assert_forwarded_callback_url(
+      '/register',
+      'https://proxy.example.com:8443/register?organization_id=1',
+      'https://proxy.example.com:8443'
+    )
   end
 
   def test_api_register_callback_url_omits_api_prefix
-    stub_request(:get, %r{#{@foreman_url}/api/register}).to_return(body: 'template')
+    assert_forwarded_callback_url(
+      '/api/register',
+      'https://proxy.example.com:8443/api/register',
+      'https://proxy.example.com:8443'
+    )
+  end
 
-    get '/api/register', {}, { 'REQUEST_URI' => 'https://proxy.example.com:8443/api/register' }
+  def test_api_register_callback_url_with_trailing_slash
+    assert_forwarded_callback_url(
+      '/api/register',
+      'https://proxy.example.com:8443/api/register/',
+      'https://proxy.example.com:8443'
+    )
+  end
 
-    assert_requested(:get, %r{#{@foreman_url}/api/register}) do |request|
-      query = Rack::Utils.parse_query(URI(request.uri).query)
-      query['url'] == 'https://proxy.example.com:8443'
-    end
+  def test_api_register_callback_url_with_query_string
+    assert_forwarded_callback_url(
+      '/api/register',
+      'https://proxy.example.com:8443/api/register?organization_id=1',
+      'https://proxy.example.com:8443'
+    )
   end
 end
