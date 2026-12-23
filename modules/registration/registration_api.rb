@@ -61,7 +61,7 @@ class Proxy::Registration::Api < ::Sinatra::Base
   end
 
   post '/' do
-    response = Proxy::Registration::ProxyRequest.new.host_register(request)
+    response = proxy_request_class.new.host_register(request)
     handle_response(response)
   rescue StandardError => e
     logger.exception "Error when rendering Host Registration Template", e
@@ -69,6 +69,10 @@ class Proxy::Registration::Api < ::Sinatra::Base
   end
 
   private
+
+  def proxy_request_class
+    Proxy::Registration::ProxyRequest
+  end
 
   def registration_script
     cache(cache_key_for_global_register) { fetch_registration_script }
@@ -102,7 +106,7 @@ class Proxy::Registration::Api < ::Sinatra::Base
   end
 
   def fetch_registration_script
-    response = Proxy::Registration::ProxyRequest.new.global_register(request)
+    response = proxy_request_class.new.global_register(request)
     raise ScriptFetchError, response unless response.code == '200'
 
     response.body
@@ -159,5 +163,14 @@ class Proxy::Registration::Api < ::Sinatra::Base
 
   def default_error_msg
     "echo \"Internal Server Error\"\nexit 1\n"
+  end
+end
+
+# Mounted at /api/register. Generated host commands stay on /register.
+class Proxy::Registration::VersionedApi < Proxy::Registration::Api
+  private
+
+  def proxy_request_class
+    Proxy::Registration::VersionedProxyRequest
   end
 end
